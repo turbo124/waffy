@@ -1,100 +1,63 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Turbo124\Waffy;
+
+use Closure;
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
 
 class Deny
 {
-
-    private string $deny_list_path = '/etc/nginx/blacklist/denylist.conf';
-
-    public function __construct()
-    {
+    public function __construct(
+        private string $path = '/etc/nginx/blacklist/denylist.conf',
+        private readonly bool $drop = false,
+        private readonly ?Closure $reload = null,
+    ) {
     }
-    
-    /**
-     * getDenyPath
-     *
-     * @return string
-     */
+
     public function getDenyPath(): string
     {
-        return $this->deny_list_path;
+        return $this->path;
     }
-    
-    /**
-     * setDenyPath
-     *
-     * @param  string $path
-     * @return self
-     */
+
     public function setDenyPath(string $path): self
     {
-        $this->deny_list_path = $path;
+        $this->path = $path;
 
         return $this;
     }
-    
-    /**
-     * getDenyList
-     *
-     * @return array<string>
-     */
+
+    /** @return list<string> Raw configuration lines, including line endings. */
     public function getDenyList(): array
     {
-        if (!file_exists($this->getDenyPath())) {
-            $this->clearDenyList();
+        if (!file_exists($this->path)) {
+            return [];
         }
 
-        $deny_list = file($this->getDenyPath());
+        $lines = @file($this->path);
+        if ($lines === false) {
+            throw new RuntimeException("Cannot read $this->path");
+        }
 
-        return is_array($deny_list) ? $deny_list : throw new \Exception("Could not open deny list at path: {$this->deny_list_path}");
+        return $lines;
     }
-    
-    /**
-     * addDeny
-     *
-     * @param  string $ip
-     * @return bool
-     */
+
     public function addDeny(string $ip): bool
     {
-        if(!$this->isValidCidr($ip)) {
-            throw new \Exception("Invalid IP or CIDR notation: {$ip}");
-        }
-
-        file_put_contents($this->getDenyPath(), "deny {$ip};" . PHP_EOL, FILE_APPEND) ? true : throw new \Exception("Could write deny list at path: {$this->getDenyPath()}");
-
-        return true;
+        return $this->update(Address::normalize($ip), true);
     }
-    
-    /**
-     * removeDeny
-     *
-     * @param  string $ip
-     * @return bool
-     */
+
     public function removeDeny(string $ip): bool
     {
-        $deny_list = $this->getDenyList();
-        $deny_list = array_filter($deny_list, function ($line) use ($ip) {
-            return trim($line) !== "deny {$ip};";
-        });
-
-        file_put_contents($this->getDenyPath(), implode(PHP_EOL, $deny_list)) ? true : throw new \Exception("Could write updated deny list at path: {$this->getDenyPath()}");
-
-        return true;
+        return $this->update(Address::normalize($ip), false);
     }
-    
-    /**
-     * clearDenyList
-     *
-     * @return bool
-     */
+
     public function clearDenyList(): bool
     {
-        file_put_contents($this->getDenyPath(), '') ? true : throw new \Exception("Could clear deny list entry at path: {$this->getDenyPath()}");
-
-        return true;
+        return $this->update(null, false);
     }
 
     public function isValidIp(string $ip): bool
@@ -104,39 +67,101 @@ class Deny
 
     public function isValidCidr(string $cidr): bool
     {
-        // Split IP and subnet mask
-        $parts = explode('/', $cidr);
-        
-        // Check if we have exactly 2 parts
-        if (count($parts) !== 2) {
+        try {
+            Address::normalize($cidr);
+            return str_contains($cidr, '/');
+        } catch (InvalidArgumentException) {
             return false;
         }
-        
-        [$ip, $mask] = $parts;
-        
-        // Validate IP portion
-        if (!$this->isValidIp($ip)) {
-            return false;
-        }
-        
-        // Validate subnet mask
-        if (!is_numeric($mask)) {
-            return false;
-        }
-        
-        $mask = (int) $mask;
-        
-        // IPv4
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) {
-            return $mask >= 0 && $mask <= 32;
-        }
-        
-        // IPv6
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)) {
-            return $mask >= 0 && $mask <= 128;
-        }
-        
-        return false;
     }
-        
+
+    private function update(?string $address, bool $add): bool
+    {
+        // Keep a stable lock inode across atomic replacements.
+        $lock = @fopen($this->path . '.lock', 'c');
+        if (!$lock) {
+            throw new RuntimeException("Cannot open lock for $this->path");
+        }
+
+        try {
+            if (!flock($lock, LOCK_EX)) {
+                throw new RuntimeException("Cannot lock $this->path");
+            }
+            clearstatcache();
+            if (is_link($this->path) || (file_exists($this->path) && !is_file($this->path))) {
+                throw new RuntimeException("Expected a regular file at $this->path");
+            }
+
+            $exists = file_exists($this->path);
+            $lines = $this->getDenyList();
+            $original = implode('', $lines);
+            $entries = [];
+            $pattern = $this->drop ? '/^(\S+)\s+1;$/' : '/^deny\s+(\S+);$/';
+            foreach ($lines as $line) {
+                if (trim($line) === '') {
+                    continue;
+                }
+                if (!preg_match($pattern, trim($line), $matches)) {
+                    throw new RuntimeException("Unexpected directive in $this->path");
+                }
+                $entries[Address::normalize($matches[1])] = true;
+            }
+
+            if ($address === null) {
+                $entries = [];
+            } elseif ($add) {
+                $entries[$address] = true;
+            } else {
+                unset($entries[$address]);
+            }
+
+            $content = '';
+            foreach ($entries as $ip => $_) {
+                $content .= $this->drop ? "$ip 1;\n" : "deny $ip;\n";
+            }
+            if ($exists && $original === $content) {
+                return true;
+            }
+
+            $this->replace($content);
+            try {
+                if ($this->reload !== null) {
+                    ($this->reload)();
+                }
+            } catch (Throwable $error) {
+                if ($exists) {
+                    $this->replace($original);
+                } elseif (!unlink($this->path)) {
+                    throw new RuntimeException('Failed to roll back deny list', previous: $error);
+                }
+                throw $error;
+            }
+
+            return true;
+        } finally {
+            fclose($lock);
+        }
+    }
+
+    private function replace(string $content): void
+    {
+        $temporary = $this->path . '.' . bin2hex(random_bytes(12)) . '.tmp';
+        $file = @fopen($temporary, 'xb');
+        if (!$file) {
+            throw new RuntimeException("Cannot create temporary file for $this->path");
+        }
+
+        try {
+            $mode = file_exists($this->path) ? fileperms($this->path) & 0777 : 0640;
+            if (!chmod($temporary, $mode) || fwrite($file, $content) !== strlen($content)
+                || !fflush($file) || !rename($temporary, $this->path)) {
+                throw new RuntimeException("Cannot replace $this->path");
+            }
+        } finally {
+            fclose($file);
+            if (file_exists($temporary)) {
+                unlink($temporary);
+            }
+        }
+    }
 }

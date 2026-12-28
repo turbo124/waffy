@@ -1,41 +1,25 @@
 <?php
 
+declare(strict_types=1);
+
 namespace Turbo124\Waffy;
 
 use Symfony\Component\Process\Process;
-use Symfony\Component\Process\Exception\ProcessFailedException;
 
 class Nginx
 {
-
-    public static function test(string $nginx_path = '/usr/sbin/nginx'): bool
+    public static function test(string $nginx_path = '/usr/sbin/nginx', bool $sudo = true): bool
     {
-                
-        $process = new Process(['sudo', $nginx_path, '-t']);
-        $process->run();
-
-        if (!$process->isSuccessful()) {
-            throw new ProcessFailedException($process);
-        }
+        (new Process([...($sudo ? ['sudo', '-n'] : []), $nginx_path, '-t']))->mustRun();
 
         return true;
-
     }
 
-    public static function reload(string $nginx_path = '/usr/sbin/nginx'): bool
+    public static function reload(string $nginx_path = '/usr/sbin/nginx', bool $sudo = true): bool
     {
-            
-        self::test();
-
-        // If test passed, reload
-        $process = new Process(['sudo', $nginx_path, '-s', 'reload']);
-        $process->run();
-
-        if (!$process->isSuccessful()) {
-            throw new ProcessFailedException($process);
-        }
+        self::test($nginx_path, $sudo);
+        (new Process([...($sudo ? ['sudo', '-n'] : []), $nginx_path, '-s', 'reload']))->mustRun();
 
         return true;
-
     }
 }
