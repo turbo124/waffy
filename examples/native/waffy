@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export WAFFY_LAB_DRIVER=native
+exec "$(dirname "$0")/../njs/waffy" "$@"

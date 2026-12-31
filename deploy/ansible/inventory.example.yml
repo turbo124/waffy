@@ -1,0 +1,37 @@
+---
+# Keep the real inventory, trust anchor and secrets outside this repository.
+waffy_origins:
+  vars:
+    waffy_topology: haproxy
+    waffy_sites: [/etc/nginx/conf.d/application.conf]
+    waffy_lapi_url: http://127.0.0.1:8080
+    waffy_public_key: /etc/waffy-controller/release.pub
+    waffy_fork_bin: /etc/waffy-controller/reviewed-installer/bin
+    waffy_install_dependencies: true
+    waffy_offline: false
+    waffy_haproxy:
+      socket: /run/waffy/haproxy-admin.sock
+      backend: origins
+      server: "{{ inventory_hostname }}"
+      min_remaining: 2
+      drain_seconds: 60
+    # These probes go directly to the selected origin, using operator-owned clients.
+    # Confirm that the banned client is in the desired policy before enrollment.
+    waffy_probes:
+      - {url: "https://app.example.org/probe", address: "127.0.0.1", source: "127.0.0.1", expect: 200, max_ms: 500}
+      - {url: "https://app.example.org/probe", address: "127.0.0.1", source: "127.0.0.3", expect: 403, max_ms: 500}
+      - {url: "https://app.example.org/probe", address: "::1", source: "::1", expect: 403, max_ms: 500}
+    # An absolute command on the host that fails on missing telemetry or breached service objectives.
+    waffy_monitor_command: [/usr/local/libexec/waffy-check-slo]
+    # For Fleet, point this at a read-only proxy to the controller's per-target status JSON.
+    waffy_fleet_command: [/usr/local/libexec/waffy-fleet-status, "{{ inventory_hostname }}"]
+  hosts:
+    canary:
+      ansible_host: 192.0.2.10
+      waffy_stream_key: "{{ lookup('env', 'WAFFY_CANARY_STREAM_KEY') }}"
+    second:
+      ansible_host: 192.0.2.11
+      waffy_stream_key: "{{ lookup('env', 'WAFFY_SECOND_STREAM_KEY') }}"
+    third:
+      ansible_host: 192.0.2.12
+      waffy_stream_key: "{{ lookup('env', 'WAFFY_THIRD_STREAM_KEY') }}"

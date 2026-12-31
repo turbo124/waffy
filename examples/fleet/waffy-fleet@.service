@@ -1,0 +1,23 @@
+[Unit]
+Description=Waffy policy delivery to %i
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=waffy
+Group=waffy
+StateDirectory=waffy
+StateDirectoryMode=0700
+UMask=0077
+EnvironmentFile=/etc/waffy/%i.env
+ExecStart=/usr/bin/php -d memory_limit=512M /opt/waffy/bin/waffy-fleet watch /var/lib/waffy/fleet.sqlite /etc/waffy/targets.php %i
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,51 @@
+{
+    "result": "interrupted",
+    "qualified": false,
+    "reason": "Host suspended twice. Stopped the generator after detecting the gap and repeated with suspend detection.",
+    "release": "1.0.0-rc.1",
+    "observations": 784,
+    "last": {
+        "elapsed_s": 8408.40574,
+        "stats": {
+            "pss_kib": 178854,
+            "private_kib": 124640,
+            "cpu_ticks": 15697,
+            "api_pss_kib": 92432
+        },
+        "health": {
+            "limit": 100000,
+            "stale": false,
+            "enabled": true,
+            "ready": true,
+            "last_success_seconds": 1798621708,
+            "sync_seconds": 0.002000093460083,
+            "failures_total": 7,
+            "rejections_total": 0,
+            "shadow_blocks_total": 0,
+            "shadow_errors_total": 0,
+            "decision_bytes": 201326592,
+            "shadow": false,
+            "control_bytes": 1048576,
+            "active": 100000,
+            "error": "",
+            "control_free_bytes": 1032192,
+            "version": "0000000003/0000001486",
+            "free_bytes": 148942848,
+            "release": "1.0.0-rc.1"
+        },
+        "last_propagation_ms": 966.34,
+        "last_reload_ms": 4949.31
+    },
+    "gaps": [
+        {
+            "from": 1798598456,
+            "to": 1798598564,
+            "active_seconds": 11.02
+        },
+        {
+            "from": 1798600851,
+            "to": 1798621635,
+            "active_seconds": 11.04
+        }
+    ]
+}

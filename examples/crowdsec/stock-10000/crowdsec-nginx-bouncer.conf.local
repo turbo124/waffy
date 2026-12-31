@@ -1,0 +1,11 @@
+# Stock v1.2.6. Merge into the existing local overrides on an IP-only instance.
+# Retain the instance-specific LAPI URL and key in the base configuration.
+ENABLED=true
+MODE=stream
+BOUNCING_ON_TYPE=ban
+FALLBACK_REMEDIATION=ban
+UPDATE_FREQUENCY=1
+STREAM_REQUEST_TIMEOUT=15000
+BAN_TEMPLATE_PATH=
+REDIRECT_LOCATION=
+RET_CODE=403

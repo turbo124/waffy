@@ -1,0 +1,3 @@
+{"scenario":"one origin, upgrade, long connection, rollback, policy change and outage","result":{"Requests":6250,"Errors":0,"Missed":0,"P50":933,"P95":1472,"P99":2334,"Max":6486,"Rate":250}}
+{"release":"1.0.0-rc.1","sha256":"5589b3db0a951b4f908ac39b022da16cede82c6ee8ded1e59a6b9aced67438f9","offline_plan":true,"rollback_without_status":true,"killed_installer_recovered":true,"idempotent":true}
+{"scenario":"three origins, Ansible, HAProxy, failed canary isolated and rollback verified","result":{"Requests":22500,"Errors":0,"Missed":0,"P50":1149,"P95":2221,"P99":4831,"Max":33602,"Rate":250}}

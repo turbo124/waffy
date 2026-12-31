@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Serialize controller operations. The installer separately locks each origin.
+set -euo pipefail
+umask 077
+base=$(cd "$(dirname "$0")" && pwd)
+inventory=$(realpath "${1:?inventory path}")
+action=${2:?plan, enroll, apply, verify, rollback or recover}
+case "$action" in
+    enroll|apply|plan)
+        archive=$(realpath "${3:?signed archive}")
+        release=${4:?approved version}
+        [[ $release =~ ^[0-9][a-zA-Z0-9._-]{0,95}$ ]]
+        for f in "$archive" "$archive.json" "$archive.sig"; do test -f "$f"; done
+        ;;
+    verify|rollback|recover) archive=''; release='' ;;
+    *) echo 'Unknown rollout action' >&2; exit 64 ;;
+esac
+exec 9>"${WAFFY_CONTROLLER_LOCK:-${XDG_RUNTIME_DIR:-$HOME}/waffy-rollout.lock}"
+flock -n 9 || { echo 'Another rollout is running' >&2; exit 75; }
+ansible-inventory -i "$inventory" --list | python3 -c '
+import json,sys
+inventory=json.load(sys.stdin)
+if not inventory.get("waffy_origins",{}).get("hosts"):
+    sys.exit("Inventory needs a nonempty waffy_origins group with the canary first")
+'
+play() {
+    local args
+    args=$(python3 -c 'import json,sys;print(json.dumps(dict(zip(["waffy_action","waffy_artifact","waffy_release"],sys.argv[1:]))))' "$1" "$archive" "$release")
+    ansible-playbook -i "$inventory" "$base/ansible/rollout.yml" --extra-vars "$args"
+}
+if [[ "$action" == apply ]]; then play plan; fi
+play "$action"

@@ -1,0 +1,13 @@
+[Unit]
+Description=Restore interrupted Waffy release pointers before Nginx starts
+Before={{ waffy_service }}.service
+ConditionPathExists={{ waffy_root }}/.transaction.json
+
+[Service]
+Type=oneshot
+ExecStart={{ waffy_tool }} managed before-start {{ waffy_settings }}
+TimeoutStartSec=60s
+NoNewPrivileges=yes
+
+[Install]
+RequiredBy={{ waffy_service }}.service

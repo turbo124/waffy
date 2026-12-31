@@ -57,17 +57,45 @@ final readonly class Cloudflare
     /** @return \Generator<string, string> */
     private function items(): \Generator
     {
+        foreach ($this->inventory() as $row) {
+            yield $row['id'] => $row['ip'];
+        }
+    }
+
+    public function isUnusedIpList(string $expectedName): bool
+    {
+        $list = $this->request('GET', $this->listId)['result'];
+
+        return ($list['id'] ?? null) === $this->listId && ($list['kind'] ?? null) === 'ip'
+            && ($list['name'] ?? null) === $expectedName && ($list['num_items'] ?? null) === 0
+            && ($list['num_referencing_filters'] ?? null) === 0 && !$this->inventory(true)->valid();
+    }
+
+    public function identity(): string
+    {
+        return $this->base . $this->listId;
+    }
+
+    /** @return \Generator<int,array{id:string,ip:string,comment:string}> */
+    public function inventory(bool $bulk = false): \Generator
+    {
         $cursor = null;
         $seen = [];
         do {
             $query = $cursor === null ? [] : ['cursor' => $cursor];
+            if ($bulk) {
+                $query['per_page'] = '1000';
+            }
             $data = $this->request('GET', "$this->listId/items", ['query' => $query]);
+            if (!array_is_list($data['result'])) {
+                throw new RuntimeException('Invalid Cloudflare list response.');
+            }
             foreach ($data['result'] as $item) {
                 if (!is_array($item) || !is_string($item['ip'] ?? null)
-                    || !is_string($item['id'] ?? null)) {
+                    || !is_string($item['id'] ?? null) || $item['id'] === '' || !is_string($item['comment'] ?? '')) {
                     throw new RuntimeException('Expected a Cloudflare IP list.');
                 }
-                yield $item['id'] => Address::normalize($item['ip'], true);
+                yield ['id' => $item['id'], 'ip' => Address::normalize($item['ip'], true), 'comment' => $item['comment'] ?? ''];
             }
             $cursors = $data['result_info']['cursors'] ?? [];
             if (!is_array($cursors)) {
@@ -84,8 +112,35 @@ final readonly class Cloudflare
         } while (true);
     }
 
+    /** @param non-empty-list<string> $addresses */
+    public function queueAdd(array $addresses, string $owner): string
+    {
+        return $this->submit('POST', array_map(static fn (string $ip) => [
+            'ip' => Address::normalize($ip, true), 'comment' => $owner,
+        ], $addresses));
+    }
+
+    /** @param non-empty-list<string> $ids */
+    public function queueRemoval(array $ids): string
+    {
+        return $this->submit('DELETE', ['items' => array_map(static fn (string $id) => ['id' => $id], $ids)]);
+    }
+
+    public function operation(string $id): string
+    {
+        if (!preg_match('/^[a-z0-9_-]+$/iD', $id)) {
+            throw new InvalidArgumentException('Invalid Cloudflare operation ID.');
+        }
+        $status = $this->request('GET', "bulk_operations/$id")['result']['status'] ?? null;
+        if (!is_string($status) || !in_array($status, ['pending', 'running', 'completed', 'failed'], true)) {
+            throw new RuntimeException('Unknown Cloudflare operation state.');
+        }
+
+        return $status;
+    }
+
     /** @param array<mixed> $body */
-    private function mutate(string $method, array $body): bool
+    private function submit(string $method, array $body): string
     {
         $data = $this->request($method, "$this->listId/items", ['json' => $body]);
         $id = $data['result']['operation_id'] ?? null;
@@ -93,12 +148,18 @@ final readonly class Cloudflare
             throw new RuntimeException('Missing Cloudflare operation ID.');
         }
 
+        return $id;
+    }
+
+    /** @param array<mixed> $body */
+    private function mutate(string $method, array $body): bool
+    {
+        $id = $this->submit($method, $body);
         for ($attempt = 0; $attempt < 12; ++$attempt) {
             if ($attempt > 0) {
                 usleep(min(2000000, 250000 * $attempt));
             }
-            $result = $this->request('GET', "bulk_operations/$id")['result'];
-            $status = $result['status'] ?? null;
+            $status = $this->operation($id);
             if ($status === 'completed') {
                 return true;
             }
@@ -124,6 +185,10 @@ final readonly class Cloudflare
             'timeout' => 15,
         ]);
         $code = $response->getStatusCode();
+        if ($code === 429) {
+            $delay = $response->getHeaderLine('Retry-After');
+            throw new Fleet\RateLimited(ctype_digit($delay) ? (int) $delay : max(1, (strtotime($delay) ?: time() + 60) - time()));
+        }
         $data = json_decode((string) $response->getBody(), true);
         if (!is_array($data) || $code < 200 || $code >= 300 || ($data['success'] ?? null) !== true
             || !is_array($data['result'] ?? null) || !is_array($data['result_info'] ?? [])) {

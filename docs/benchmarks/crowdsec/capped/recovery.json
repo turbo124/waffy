@@ -1,0 +1,15 @@
+{
+    "cold": {
+        "listening_ms": 144.28,
+        "first_ipv6_status": 503,
+        "ready_ms": 5139.41
+    },
+    "initial": 100000,
+    "after_rejection": 100000,
+    "after_correction": 100000,
+    "replacement_ms": 4974.56,
+    "after_worker_exit": 100000,
+    "after_filter": 0,
+    "after_reload": 100000,
+    "ok": true
+}

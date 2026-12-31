@@ -1,0 +1,93 @@
+#!/usr/bin/env python3
+"""Check the nginx.org stable Ubuntu archive without changing the host's APT configuration."""
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import tempfile
+from email.parser import Parser
+from pathlib import Path
+
+LOCK = Path(__file__).with_name("resolute.json")
+REPO = "https://nginx.org/packages/ubuntu"
+DIST = REPO + "/dists/resolute"
+PACKAGE = re.compile(r"1\.30\.\d+-\d+~resolute")
+
+
+def fetch(root, url, digest=None):
+    target = root / url.rsplit("/", 1)[1]
+    subprocess.run(["curl", "--proto", "=https", "-fsSL", "--retry", "2", "--max-time", "90",
+                    "-o", target, url], check=True)
+    if digest and hashlib.sha256(target.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"checksum mismatch for {url}")
+    return target
+
+
+def checksums(field):
+    return {name: sha for sha, size, name in (line.split() for line in field.splitlines() if line.strip())
+            if re.fullmatch("[a-f0-9]{64}", sha)}
+
+
+def records(root, hashes, index):
+    data = fetch(root, f"{DIST}/{index}", hashes[index]).read_text()
+    for entry in data.strip().split("\n\n"):
+        info = Parser().parsestr(entry)
+        if info["Package"] == "nginx":
+            yield info
+
+
+def resolve(root, key_hash):
+    key = fetch(root, "https://nginx.org/keys/nginx_signing.key", key_hash)
+    subprocess.run(["gpg", "--batch", "--dearmor", "-o", root / "keys.gpg", key], check=True)
+    signed = fetch(root, DIST + "/InRelease")
+    subprocess.run(["gpgv", "--keyring", root / "keys.gpg", "--output", root / "Release", signed], check=True)
+    release = Parser().parsestr((root / "Release").read_text())
+    if (release["Origin"], release["Suite"], release["Codename"]) != ("nginx", "stable", "resolute"):
+        raise ValueError("expected nginx.org stable for Ubuntu Resolute")
+    sums = checksums(release["SHA256"])
+    packages = records(root, sums, "nginx/binary-amd64/Packages")
+    latest = next(packages)
+    for row in packages:
+        if subprocess.run(["dpkg", "--compare-versions", row["Version"], "gt", latest["Version"]]).returncode == 0:
+            latest = row
+    version = latest["Version"]
+    if not PACKAGE.fullmatch(version):
+        raise ValueError(f"review the new stable series before enabling {version}")
+    upstream = version.split("-")[0]
+    source, = (s for s in records(root, sums, "nginx/source/Sources") if s["Version"] == version)
+    name = f"nginx_{upstream}.orig.tar.gz"
+    pool = "pool/nginx/n/nginx"
+    if (source["Directory"] != pool or latest["Architecture"] != "amd64"
+            or latest["Filename"] != f"{pool}/nginx_{version}_amd64.deb"
+            or not re.fullmatch("[a-f0-9]{64}", latest["SHA256"])):
+        raise ValueError("unexpected package metadata")
+    deb = fetch(root, REPO + "/" + latest["Filename"], latest["SHA256"])
+    subprocess.run(["dpkg-deb", "-x", deb, root / "pkg"], check=True)
+    binary = (root / "pkg/usr/sbin/nginx").read_bytes()
+    return {"package": version, "deb_sha256": latest["SHA256"],
+            "source_sha256": checksums(source["Checksums-Sha256"])[name],
+            "binary_sha256": hashlib.sha256(binary).hexdigest(), "key_sha256": key_hash}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("check", "update", "version"), nargs="?", default="check")
+    args = parser.parse_args()
+    locked = json.loads(LOCK.read_text())
+    if args.action == "version":
+        print(locked["package"].split("-")[0])
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        latest = resolve(Path(directory), locked["key_sha256"])
+    print(f"nginx.org stable resolute amd64: {latest['package']} (locked {locked['package']})")
+    if latest == locked:
+        return
+    if args.action != "update":
+        raise SystemExit("Upstream changed. Review deploy/nginx/track update and qualify the new modules.")
+    subprocess.run(["dpkg", "--compare-versions", latest["package"], "gt", locked["package"]], check=True)
+    LOCK.write_text(json.dumps(latest, indent=2) + "\n")
+
+
+if __name__ == "__main__":
+    main()

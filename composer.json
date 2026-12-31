@@ -7,6 +7,11 @@
         "guzzlehttp/guzzle": "^7.10 || ^8.0",
         "symfony/process": "^7.4 || ^8.0"
     },
+    "bin": ["bin/waffy-policy", "bin/waffy-fleet"],
+    "suggest": {
+        "ext-pdo_sqlite": "Required for durable native and fleet IP policy storage",
+        "ext-curl": "Required for the optional njs and native Unix socket drivers"
+    },
     "require-dev": {
         "phpstan/phpstan": "^2.1",
         "phpunit/phpunit": "^11.5 || ^12.5 || ^13.0",

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for interrupted Waffy release switches
+
+[Timer]
+OnBootSec=1min
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,12 @@
+[Unit]
+Description=Recover an interrupted Waffy bouncer upgrade
+After={{ waffy_service }}.service
+ConditionPathExists={{ waffy_root }}/.transaction.json
+
+[Service]
+Type=oneshot
+UMask=0077
+ExecStart={{ waffy_tool }} managed recover {{ waffy_settings }}
+TimeoutStartSec=10min
+PrivateTmp=yes
+NoNewPrivileges=yes

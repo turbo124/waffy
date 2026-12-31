@@ -1,0 +1,23 @@
+---
+- name: Install recovery services
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: '0644'
+  loop: [waffy-before-start.service, waffy-recover.service]
+
+- name: Install recovery timer
+  ansible.builtin.copy:
+    src: waffy-recover.timer
+    dest: /etc/systemd/system/waffy-recover.timer
+    mode: '0644'
+
+- name: Ensure pre-start recovery and periodic reconciliation
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+    name: "{{ item.name }}"
+    enabled: true
+    state: "{{ item.state | default(omit) }}"
+  loop:
+    - {name: waffy-before-start.service}
+    - {name: waffy-recover.timer, state: started}

@@ -1,0 +1,127 @@
+{
+    "size": 4096,
+    "workers": 2,
+    "writes": [
+        {
+            "scheduled_per_s": 1,
+            "window_s": 3,
+            "submitted": 3,
+            "not_submitted": 0,
+            "observed_per_s": 1,
+            "submit_elapsed_ms": 2009.21,
+            "ack_ms": {
+                "p50": 5.99,
+                "p95": 8.79,
+                "p99": 8.79,
+                "p100": 8.79
+            },
+            "last_ip_wait_ms": 224.78,
+            "verification_errors": 0,
+            "traffic": {
+                "requests": 3000,
+                "rps": 1000,
+                "errors": 0,
+                "unsent": 0,
+                "latency_us": {
+                    "p50": 336.77,
+                    "p95": 2120.01,
+                    "p99": 4760.83,
+                    "p100": 9507.58
+                }
+            },
+            "cache": 4099
+        },
+        {
+            "scheduled_per_s": 10,
+            "window_s": 3,
+            "submitted": 30,
+            "not_submitted": 0,
+            "observed_per_s": 10,
+            "submit_elapsed_ms": 2904.5,
+            "ack_ms": {
+                "p50": 4.75,
+                "p95": 5.76,
+                "p99": 23.59,
+                "p100": 23.59
+            },
+            "last_ip_wait_ms": 232.02,
+            "verification_errors": 0,
+            "traffic": {
+                "requests": 3000,
+                "rps": 1000,
+                "errors": 0,
+                "unsent": 0,
+                "latency_us": {
+                    "p50": 315.56,
+                    "p95": 433.52,
+                    "p99": 508.69,
+                    "p100": 2733.19
+                }
+            },
+            "cache": 4129
+        },
+        {
+            "scheduled_per_s": 100,
+            "window_s": 3,
+            "submitted": 300,
+            "not_submitted": 0,
+            "observed_per_s": 100,
+            "submit_elapsed_ms": 2995.13,
+            "ack_ms": {
+                "p50": 4.1,
+                "p95": 5.33,
+                "p99": 12.31,
+                "p100": 15.63
+            },
+            "last_ip_wait_ms": 926.7,
+            "verification_errors": 0,
+            "traffic": {
+                "requests": 3000,
+                "rps": 1000,
+                "errors": 0,
+                "unsent": 0,
+                "latency_us": {
+                    "p50": 328.51,
+                    "p95": 447.22,
+                    "p99": 897.13,
+                    "p100": 5127.49
+                }
+            },
+            "cache": 4429
+        },
+        {
+            "scheduled_per_s": 1000,
+            "window_s": 3,
+            "submitted": 753,
+            "not_submitted": 2247,
+            "observed_per_s": 250.7,
+            "submit_elapsed_ms": 3003.3,
+            "ack_ms": {
+                "p50": 3.72,
+                "p95": 4.67,
+                "p99": 13.33,
+                "p100": 16.47
+            },
+            "last_ip_wait_ms": 823.48,
+            "verification_errors": 0,
+            "traffic": {
+                "requests": 3000,
+                "rps": 1000,
+                "errors": 0,
+                "unsent": 0,
+                "latency_us": {
+                    "p50": 343.36,
+                    "p95": 447.4,
+                    "p99": 726.82,
+                    "p100": 10121.92
+                }
+            },
+            "cache": 5182
+        }
+    ],
+    "clear_first_ip_ms": 609.22,
+    "remaining_at_first_allow": 4273,
+    "clear_all_ms": 664.86,
+    "final_cache": 0,
+    "ok": true
+}

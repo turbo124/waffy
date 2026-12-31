@@ -1,0 +1,110 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Turbo124\Waffy\Native;
+use Turbo124\Waffy\NativePolicy;
+
+require $GLOBALS['_composer_autoload_path'] ?? __DIR__ . '/../vendor/autoload.php';
+
+umask(0077);
+$usage = <<<'HELP'
+Usage: waffy-policy COMMAND /absolute/policy.sqlite [arguments]
+  init [LIMIT]                         Create a new empty policy explicitly
+  status                               Show desired and last confirmed revisions
+  backup /absolute/new.sqlite          Create and verify a separate copy
+  block REQUEST_ID IP_OR_CIDR [...]
+  temporary REQUEST_ID SECONDS IP_OR_CIDR [...]
+  unblock REQUEST_ID IP_OR_CIDR [...]
+  replace REQUEST_ID IP_OR_CIDR [...]
+  clear REQUEST_ID --confirm
+  sync /absolute/native.sock           Reconcile and verify once
+  watch /absolute/native.sock          Reconcile continuously, including after restart
+  waffy-policy prepare-socket /absolute/native.sock   Linux pre-start check
+
+Changes return a durable receipt. Run watch or sync to deliver them.
+Set WAFFY_ACTOR and WAFFY_REASON to record audit context.
+HELP;
+
+// Run under the instance startup lock, before starting the master. A
+// successful connect, timeout, permission problem or changed inode must
+// never prompt removal. Only Linux ECONNREFUSED identifies a stale socket.
+function prepareWaffySocket(string $path): void
+{
+    $dir = dirname($path);
+    if (PHP_OS_FAMILY !== 'Linux' || !str_starts_with($path, '/') || !is_dir($dir)
+        || (fileperms($dir) & 0022) || is_link($path)) {
+        throw new RuntimeException('Use an absolute socket path in a dedicated, access-restricted Linux directory.');
+    }
+    if (!file_exists($path)) {
+        return;
+    }
+    $before = lstat($path);
+    if (!$before || filetype($path) !== 'socket') {
+        throw new RuntimeException('Refusing to remove a non-socket path.');
+    }
+    $connection = @stream_socket_client('unix://' . $path, $errno, $message, 0.25);
+    if ($connection !== false || $errno !== 111) {
+        throw new RuntimeException('Socket is active or its owner could not be determined.');
+    }
+    clearstatcache(true, $path);
+    $after = lstat($path);
+    if (!$after || $before['dev'] !== $after['dev'] || $before['ino'] !== $after['ino']
+        || filetype($path) !== 'socket' || !unlink($path)) {
+        throw new RuntimeException('Socket changed or cleanup failed.');
+    }
+}
+
+try {
+    $command = $argv[1] ?? '';
+    $path = $argv[2] ?? throw new InvalidArgumentException($usage);
+    $args = array_slice($argv, 3);
+    if ($command === 'prepare-socket' && !$args) {
+        prepareWaffySocket($path);
+        exit(0);
+    }
+    $policy = new NativePolicy($path);
+    if ($command === 'watch' && count($args) === 1) {
+        $target = new Native($args[0]);
+        $previous = null;
+        $delay = 1;
+        while (true) {
+            try {
+                $active = $policy->reconcile($target);
+                $message = 'Verified native policy revision ' . $active['revision'];
+                $delay = 1;
+            } catch (Throwable $error) {
+                $message = 'Reconciliation pending. ' . $error->getMessage();
+                $delay = min(5, $delay + 1);
+            }
+            if ($previous !== $message) {
+                fwrite(STDERR, $message . PHP_EOL);
+                $previous = $message;
+            }
+            sleep($delay);
+        }
+    }
+    $id = $args[0] ?? '';
+    $addresses = array_slice($args, 1);
+    $actor = getenv('WAFFY_ACTOR') ?: 'cli';
+    $reason = getenv('WAFFY_REASON') ?: '';
+    $result = match (true) {
+        $command === 'init' && (!$args || (count($args) === 1 && ctype_digit($id)))
+            => NativePolicy::initialize($path, $args ? (int) $id : 4096)->status(),
+        $command === 'status' && !$args => $policy->status(),
+        $command === 'backup' && count($args) === 1 => $policy->backupTo($id)->status(),
+        $command === 'sync' && count($args) === 1 => $policy->reconcile(new Native($id)),
+        $command === 'block' && $addresses => $policy->blockMany($addresses, $id, null, $actor, $reason),
+        $command === 'temporary' && count($args) > 2 && ctype_digit($args[1])
+            => $policy->blockMany(array_slice($args, 2), $id, (int) $args[1], $actor, $reason),
+        $command === 'unblock' && $addresses => $policy->unblockMany($addresses, $id, $actor, $reason),
+        $command === 'replace' && $addresses => $policy->replaceDenyList($addresses, $id, null, $actor, $reason),
+        $command === 'clear' && $addresses === ['--confirm'] => $policy->clearDenyList($id, $actor, $reason),
+        default => throw new InvalidArgumentException($usage),
+    };
+    echo json_encode($result, JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), PHP_EOL;
+} catch (Throwable $error) {
+    fwrite(STDERR, $error->getMessage() . PHP_EOL);
+    exit(1);
+}

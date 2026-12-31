@@ -8,6 +8,14 @@ use InvalidArgumentException;
 
 final class Address
 {
+    public static function networkKey(string $address): string
+    {
+        $parts = explode('/', self::normalize($address));
+        $packed = (string) inet_pton($parts[0]);
+
+        return bin2hex($packed) . '/' . ($parts[1] ?? strlen($packed) * 8);
+    }
+
     public static function normalize(string $value, bool $cloudflare = false): string
     {
         $parts = explode('/', $value, 2);

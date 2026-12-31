@@ -8,7 +8,7 @@ use InvalidArgumentException;
 
 final readonly class Waffy
 {
-    public function __construct(private ?Deny $nginx = null, private ?Cloudflare $cloudflare = null)
+    public function __construct(private Deny|SocketDenyList|ManagedNative|CrowdSec|null $nginx = null, private ?Cloudflare $cloudflare = null)
     {
         if (!$nginx && !$cloudflare) {
             throw new InvalidArgumentException('Enable at least one Waffy backend.');

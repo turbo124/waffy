@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run as the fleet user. Pass the node_exporter textfile directory and target names.
+set -eu
+dir=$1
+shift
+test "$#" -gt 0
+file=$(mktemp "$dir/.waffy.XXXXXX")
+trap 'rm -f "$file"' EXIT
+for target in "$@"; do
+    php /opt/waffy/bin/waffy-fleet metrics /var/lib/waffy/fleet.sqlite /etc/waffy/targets.php "$target" >> "$file"
+done
+chmod 0644 "$file"
+mv -f "$file" "$dir/waffy.prom"

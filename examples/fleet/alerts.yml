@@ -1,0 +1,33 @@
+groups:
+  - name: waffy
+    rules:
+      - alert: WaffyOriginUnavailable
+        expr: up{job="waffy"} == 0 or waffy_policy_ready == 0
+        for: 30s
+        labels: { severity: critical }
+        annotations: { summary: "Check failed syncs and drain unhealthy origin {{ $labels.instance }}" }
+      - alert: WaffyStalePolicy
+        expr: waffy_policy_stale == 1
+        labels: { severity: critical }
+        annotations: { summary: "No fresh policy on {{ $labels.instance }}" }
+      - alert: WaffyRejectedPolicy
+        expr: increase(waffy_policy_rejections_total[5m]) > 0
+        labels: { severity: critical }
+        annotations: { summary: "Inspect rejection reason on the private status listener" }
+      - alert: WaffyLowHeadroom
+        expr: |
+          waffy_policy_free_bytes / waffy_policy_decision_bytes < 0.20
+          or waffy_policy_control_free_bytes / waffy_policy_control_bytes < 0.20
+          or waffy_policy_active / waffy_policy_limit >= 0.90
+        for: 1m
+        labels: { severity: warning }
+        annotations: { summary: "Review memory or entry capacity on {{ $labels.instance }}" }
+      - alert: WaffyDeliveryBehind
+        expr: waffy_fleet_current == 0 or (time() - waffy_fleet_verified_ms / 1000 > 120)
+        for: 1m
+        labels: { severity: critical }
+        annotations: { summary: "Delivery unconfirmed for {{ $labels.target }}" }
+      - alert: WaffyShadowError
+        expr: increase(waffy_policy_shadow_errors_total[5m]) > 0
+        labels: { severity: warning }
+        annotations: { summary: "Shadow lookup errors on {{ $labels.instance }}" }

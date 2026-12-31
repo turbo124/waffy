@@ -1,0 +1,239 @@
+---
+- name: Validate offline enrollment inputs
+  ansible.builtin.assert:
+    that:
+      - waffy_service_scope in ['system', 'user']
+      - waffy_service_scope == 'system' or not waffy_install_dependencies | bool
+      - waffy_offline | bool
+      - not waffy_manage_modules | bool or waffy_dependencies == waffy_modules + '/lua'
+      - waffy_sites | length > 0
+      - waffy_probes | length >= 2
+      - waffy_topology in ['standalone', 'haproxy']
+      - waffy_topology != 'haproxy' or waffy_haproxy | length > 0
+      - waffy_lapi_url is match('^http://127\.0\.0\.1:[0-9]{1,5}$')
+      - waffy_stream_key | default('') is match('^[a-zA-Z0-9._/+=-]{16,}$')
+      - waffy_fork_bin is defined and waffy_public_key is defined
+      - waffy_sites | intersect(waffy_retire) | length == 0
+      - waffy_config not in waffy_retire + waffy_sites
+  no_log: true
+
+- name: Determine ownership for this installation
+  ansible.builtin.command: /usr/bin/id -u
+  changed_when: false
+  register: waffy_owner
+  failed_when: (waffy_service_scope == 'system') != (waffy_owner.stdout == '0')
+
+- name: Inspect the installation
+  ansible.builtin.stat:
+    path: "{{ waffy_root }}/current"
+    follow: false
+  register: waffy_previous
+
+- name: Verify a repeat enrollment without restarting Nginx
+  when: waffy_previous.stat.exists
+  block:
+    - name: Keep existing installations on the upgrade path
+      ansible.builtin.assert:
+        that:
+          - waffy_previous.stat.islnk
+          - waffy_previous.stat.lnk_target == waffy_release
+        fail_msg: Use apply for an enrolled origin or a new root for a legacy migration.
+    - name: Verify the installed release
+      ansible.builtin.include_tasks: stage.yml
+    - name: Match signed contents, configuration and active probes
+      ansible.builtin.command:
+        argv: ["{{ waffy_tool }}", managed, enroll, "{{ waffy_settings }}", --release, "{{ waffy_release }}",
+               --artifact, "{{ waffy_admin }}/incoming/{{ waffy_release }}.tgz"]
+      changed_when: false
+    - name: Reconcile recovery hooks if enrollment was interrupted
+      ansible.builtin.include_tasks: recovery.yml
+      when: waffy_service_scope == 'system'
+    - ansible.builtin.meta: end_host
+
+- name: Provision Ubuntu 26.04 from the official stable repository
+  ansible.builtin.include_tasks: resolute.yml
+  when: waffy_install_dependencies | bool
+
+- name: Check site and main configuration ownership
+  ansible.builtin.stat:
+    path: "{{ item }}"
+    follow: false
+  loop: "{{ [waffy_config] + waffy_sites + waffy_retire }}"
+  register: waffy_config_files
+  failed_when: >-
+    not waffy_config_files.stat.exists or
+    not waffy_config_files.stat.isreg or
+    waffy_config_files.stat.uid != waffy_owner.stdout | int or waffy_config_files.stat.wgrp or waffy_config_files.stat.woth
+
+- name: Inspect insertion points without publishing configuration
+  ansible.builtin.slurp:
+    src: "{{ item }}"
+  loop: "{{ [waffy_config] + waffy_sites }}"
+  register: waffy_source
+  no_log: true
+
+- name: Require one unambiguous insertion point in each file
+  ansible.builtin.assert:
+    that:
+      - (item.content | b64decode | regex_findall('(?m)^\s*' + ('http' if item.item == waffy_config else 'server') + '\s*\{\s*$') | length) == 1
+      - "'WAFFY MANAGED' not in (item.content | b64decode)"
+      - "'access_by_lua' not in (item.content | b64decode)"
+    fail_msg: Use a single regular file per protected server and remove conflicting access handlers during the reviewed migration.
+  loop: "{{ waffy_source.results }}"
+  no_log: true
+
+- name: Prepare dedicated directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ waffy_owner.stdout }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ waffy_root }}", mode: '0755'}
+    - {path: "{{ waffy_root }}/runtime", mode: '0755'}
+    - {path: "{{ waffy_admin }}", mode: '0700'}
+    - {path: "{{ waffy_tool | dirname }}", mode: '0755'}
+
+- name: Install reviewed host tools independently of the signed Lua archive
+  ansible.builtin.copy:
+    src: "{{ waffy_fork_bin }}/{{ item }}"
+    dest: "{{ waffy_tool | dirname }}/{{ item }}"
+    mode: '0755'
+    owner: "{{ waffy_owner.stdout }}"
+  loop: [waffy-bouncer, waffy_deploy.py, waffy_traffic.py]
+
+- name: Pin the independently provisioned verification key
+  ansible.builtin.copy:
+    src: "{{ waffy_public_key }}"
+    dest: "{{ waffy_admin }}/release.pub"
+    mode: '0644'
+    owner: "{{ waffy_owner.stdout }}"
+
+- name: Install protected host settings
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: '0600'
+    owner: "{{ waffy_owner.stdout }}"
+  loop:
+    - {src: bouncer.conf.j2, dest: "{{ waffy_credentials }}"}
+    - {src: http.conf.j2, dest: "{{ waffy_admin }}/http.conf.in"}
+    - {src: deploy.json.j2, dest: "{{ waffy_settings }}"}
+  no_log: true
+
+- name: Prepare installation files
+  ansible.builtin.include_tasks: stage.yml
+
+- name: Stage the module archive only for first installation
+  ansible.builtin.copy:
+    src: "{{ waffy_artifact }}.modules.tgz"
+    dest: "{{ waffy_admin }}/incoming/{{ waffy_release }}.tgz.modules.tgz"
+    mode: '0600'
+  when: waffy_manage_modules | bool
+
+- name: Authenticate candidate before modifying any Nginx configuration
+  ansible.builtin.command:
+    argv: ["{{ waffy_tool }}", managed, "{{ 'provision' if waffy_manage_modules | bool else 'inspect' }}", "{{ waffy_settings }}", --release, "{{ waffy_release }}",
+           --artifact, "{{ waffy_admin }}/incoming/{{ waffy_release }}.tgz"]
+  changed_when: false
+
+- name: Confirm the upstream HTTP client is present
+  ansible.builtin.stat:
+    path: "{{ waffy_dependencies }}/resty/http.lua"
+  register: waffy_runtime
+  failed_when: not waffy_runtime.stat.exists
+
+- name: Create a separate, private pre-migration backup
+  ansible.builtin.tempfile:
+    state: directory
+    path: "{{ waffy_admin }}"
+    prefix: previous-
+  register: waffy_backup
+
+- name: Preserve original files and permissions
+  ansible.builtin.command:
+    argv: [/usr/bin/cp, --archive, --parents, --, "{{ item }}", "{{ waffy_backup.path }}"]
+  loop: "{{ [waffy_config] + waffy_sites + waffy_retire }}"
+
+- name: Record original service state
+  ansible.builtin.command:
+    argv: [systemctl, "--{{ waffy_service_scope }}", is-active, "{{ waffy_service }}.service"]
+  register: waffy_original_state
+  changed_when: false
+  failed_when: waffy_original_state.stdout not in ['active', 'inactive']
+
+- name: Select and verify the first generation
+  block:
+    - name: Remove only explicitly retired stock includes from the config path
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop: "{{ waffy_retire }}"
+
+    - name: Load the authenticated modules in dependency order before the events and HTTP contexts
+      ansible.builtin.blockinfile:
+        path: "{{ waffy_config }}"
+        marker: "# {mark} WAFFY MANAGED MODULES"
+        insertbefore: BOF
+        block: |
+          load_module {{ waffy_modules }}/ndk_http_module.so;
+          load_module {{ waffy_modules }}/ngx_http_lua_module.so;
+      when: waffy_manage_modules | bool
+
+    - name: Manage the HTTP context
+      ansible.builtin.blockinfile:
+        path: "{{ waffy_config }}"
+        marker: "# {mark} WAFFY MANAGED"
+        insertafter: '^\s*http\s*\{\s*$'
+        block: "    include {{ waffy_root }}/current/http.conf;"
+
+    - name: Apply the filter only in selected virtual hosts
+      ansible.builtin.blockinfile:
+        path: "{{ item }}"
+        marker: "# {mark} WAFFY MANAGED"
+        insertafter: '^\s*server\s*\{\s*$'
+        block: '    access_by_lua_block { require("crowdsec").Allow(ngx.var.remote_addr) }'
+      loop: "{{ waffy_sites }}"
+
+    - name: Verify signed generation and preflight the new configuration
+      ansible.builtin.command:
+        argv: ["{{ waffy_tool }}", managed, enroll, "{{ waffy_settings }}", --release, "{{ waffy_release }}",
+               --artifact, "{{ waffy_admin }}/incoming/{{ waffy_release }}.tgz"]
+
+    - name: Start a fresh master on the offline host
+      ansible.builtin.systemd_service:
+        name: "{{ waffy_service }}"
+        scope: "{{ waffy_service_scope }}"
+        state: restarted
+      register: waffy_start_attempt
+
+    - name: Check actual enforcement before admission
+      ansible.builtin.command:
+        argv: ["{{ waffy_tool }}", managed, verify, "{{ waffy_settings }}"]
+      changed_when: false
+  rescue:
+    - name: Restore original configuration and retired includes
+      ansible.builtin.command:
+        argv: [/usr/bin/cp, --archive, --, "{{ waffy_backup.path }}{{ item }}", "{{ item }}"]
+      loop: "{{ [waffy_config] + waffy_sites + waffy_retire }}"
+    - name: Deselect the offline candidate
+      ansible.builtin.file:
+        path: "{{ waffy_root }}/current"
+        state: absent
+    - name: Validate restored configuration
+      ansible.builtin.command:
+        argv: ["{{ waffy_nginx }}", -p, "{{ waffy_prefix }}/", -c, "{{ waffy_config }}", -t]
+      changed_when: false
+    - name: Restore previous service state
+      ansible.builtin.systemd_service:
+        name: "{{ waffy_service }}"
+        scope: "{{ waffy_service_scope }}"
+        state: "{{ 'restarted' if waffy_original_state.stdout == 'active' else 'stopped' }}"
+      when: waffy_start_attempt is defined
+    - name: Stop the rollout and leave the machine off traffic
+      ansible.builtin.fail:
+        msg: "Enrollment failed. Verify original policy and inspect {{ waffy_backup.path }} before readmission."
+
+- name: Install system-wide recovery hooks
+  ansible.builtin.include_tasks: recovery.yml
+  when: waffy_service_scope == 'system'

@@ -1,0 +1,57 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Turbo124\Waffy\Fleet;
+use Turbo124\Waffy\Fleet\Target;
+
+require $GLOBALS['_composer_autoload_path'] ?? __DIR__ . '/../vendor/autoload.php';
+
+umask(0077);
+if ($argc !== 5 || !in_array($argv[1], ['status', 'sync', 'watch', 'metrics'], true)
+    || !str_starts_with($argv[3], '/') || !preg_match('/^[a-zA-Z0-9_-]{1,64}$/D', $argv[4])) {
+    fwrite(STDERR, "Usage: waffy-fleet status|sync|watch|metrics /path/policy.sqlite /path/targets.php NAME\n");
+    exit(64);
+}
+
+[, $command, $db, $config, $name] = $argv;
+try {
+    $fleet = new Fleet($db);
+    if ($command === 'metrics' || $command === 'status') {
+        $status = $fleet->status($name);
+        if ($command === 'metrics') {
+            foreach (['current', 'desired', 'delivered', 'verified_ms', 'retry_ms'] as $key) {
+                printf("waffy_fleet_%s{target=\"%s\"} %d\n", $key, $name, $status[$key]);
+            }
+        } else {
+            echo json_encode($status, JSON_THROW_ON_ERROR), "\n";
+        }
+        exit($status['current'] || $command === 'metrics' ? 0 : 2);
+    }
+    $factories = require $config;
+    $target = ($factories[$name])();
+    if (!$target instanceof Target) {
+        throw new RuntimeException('Missing fleet target.');
+    }
+    $previous = null;
+    do {
+        $status = $fleet->reconcile($name, $target);
+        $summary = [$status['state'], $status['desired'], $status['delivered']];
+        if ($summary !== $previous) {
+            echo json_encode($status, JSON_THROW_ON_ERROR), "\n";
+            $previous = $summary;
+        }
+        if ($command === 'sync') {
+            exit($status['current'] ? 0 : 2);
+        }
+        // Poll local revisions every second. Full remote drift checks run every minute.
+        $until = time() + 60;
+        do {
+            sleep(1);
+        } while ($status['current'] && time() < $until && $fleet->status($name)['current']);
+    } while (true);
+} catch (Throwable $error) {
+    fwrite(STDERR, "Fleet worker $name stopped (" . get_class($error) . "). Check target configuration, storage and worker ownership.\n");
+    exit(1);
+}

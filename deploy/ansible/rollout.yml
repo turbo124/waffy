@@ -1,0 +1,11 @@
+---
+- name: Deploy the signed bouncer in inventory order
+  hosts: waffy_origins
+  gather_facts: false
+  order: inventory
+  strategy: linear
+  serial: 1
+  any_errors_fatal: true
+  become: "{{ waffy_become | default(true) }}"
+  roles:
+    - waffy_bouncer

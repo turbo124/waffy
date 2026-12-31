@@ -75,6 +75,23 @@ final class CloudflareTest extends TestCase
         $this->client()->addDeny('::/11');
     }
 
+    public function testLiveCheckOnlyAcceptsAnUnusedEmptyTestList(): void
+    {
+        $list = ['id' => str_repeat('b', 32), 'name' => 'waffy_qualification', 'kind' => 'ip',
+            'num_items' => 0, 'num_referencing_filters' => 0];
+        $client = $this->client(
+            $this->response(['num_referencing_filters' => 1] + $list),
+            $this->response($list), $this->response([['id' => 'x', 'ip' => '192.0.2.1']]),
+            $this->response($list), $this->response([]),
+        );
+        self::assertFalse($client->isUnusedIpList('waffy_qualification'));
+        self::assertFalse($client->isUnusedIpList('waffy_qualification'));
+        self::assertTrue($client->isUnusedIpList('waffy_qualification'));
+        foreach ($this->history as $request) {
+            self::assertSame('GET', $request['request']->getMethod());
+        }
+    }
+
     public function testFailedOperation(): void
     {
         $this->expectExceptionMessage('operation op failed');

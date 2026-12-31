@@ -1,0 +1,63 @@
+---
+# Only for the disposable Ubuntu 26.04 container in the repository tracking job.
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    waffy_install_dependencies: true
+  tasks:
+    - name: Confirm the isolated CI container
+      ansible.builtin.stat:
+        path: /.dockerenv
+      register: container
+      failed_when: not container.stat.exists
+
+    - name: Install twice to exercise both fresh and existing repository paths
+      ansible.builtin.include_role:
+        name: waffy_bouncer
+        tasks_from: resolute
+      loop: [1, 2]
+
+    - name: Check the installed Nginx package
+      ansible.builtin.command: apt-cache policy nginx
+      register: policy
+      changed_when: false
+      failed_when: >-
+        ('Candidate: ' + waffy_locked.package) not in policy.stdout or
+        'https://nginx.org/packages/ubuntu resolute/nginx' not in policy.stdout
+
+    - name: Configure a private module load check
+      ansible.builtin.copy:
+        dest: /tmp/waffy-test.conf
+        mode: '0644'
+        content: |
+          load_module /runtime/modules/ndk_http_module.so;
+          load_module /runtime/modules/ngx_http_lua_module.so;
+          pid /tmp/waffy-test.pid;
+          events {}
+          http {
+              lua_package_path "/runtime/modules/lua/?.lua;;";
+              server {
+                  listen 127.0.0.1:18981;
+                  location = /ready {
+                      content_by_lua_block {
+                          require("resty.core")
+                          require("resty.http")
+                          require("cjson.safe")
+                          ngx.say("ready")
+                      }
+                  }
+              }
+          }
+
+    - name: Load both modules with the official server and system LuaJIT
+      ansible.builtin.command: nginx -t -c /tmp/waffy-test.conf
+      changed_when: false
+
+    - name: Confirm a worker can load Lua dependencies after dropping privileges
+      ansible.builtin.shell: |
+        set -eu
+        nginx -c /tmp/waffy-test.conf
+        trap 'nginx -c /tmp/waffy-test.conf -s quit' EXIT
+        test "$(curl --noproxy '*' -fsS --max-time 5 http://127.0.0.1:18981/ready)" = ready
+      changed_when: false

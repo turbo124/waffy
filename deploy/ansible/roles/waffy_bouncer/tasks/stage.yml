@@ -1,0 +1,13 @@
+---
+- name: Ensure a private download directory
+  ansible.builtin.file:
+    path: "{{ waffy_admin }}/incoming"
+    state: directory
+    mode: '0700'
+
+- name: Copy artifact, signed manifest and detached signature
+  ansible.builtin.copy:
+    src: "{{ waffy_artifact }}{{ item }}"
+    dest: "{{ waffy_admin }}/incoming/{{ waffy_release }}.tgz{{ item }}"
+    mode: '0600'
+  loop: ['', '.json', '.sig']

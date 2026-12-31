@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Keep one uninterrupted 24h generator running across short CI polling steps.
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")/.."
+out=$(realpath -m "${2:?absolute evidence directory}")
+unit=waffy-qualification-${GITHUB_RUN_ID:?}-${GITHUB_RUN_ATTEMPT:?}
+case "${1:?start, wait, finish or stop}" in
+  start)
+    test ! -e "$out"
+    : "${WAFFY_CROWDSEC_LUA_LIB:?set the path to the eligible fork}"
+    systemd-run --user --unit="$unit" --working-directory="$PWD" \
+      --property=RemainAfterExit=yes --property=RuntimeMaxSec=34h --property=UMask=0077 \
+      --setenv="WAFFY_CROWDSEC_LUA_LIB=$WAFFY_CROWDSEC_LUA_LIB" \
+      --setenv="PATH=$PATH" /usr/bin/systemd-inhibit --what=idle --mode=block \
+      --who=Waffy --why="Continuous release qualification" "$PWD/examples/crowdsec/qualify-release" "$out"
+    ;;
+  wait|finish)
+    for ((i=0; i<300; i++)); do
+      state=$(systemctl --user show "$unit" -p SubState --value)
+      case "$state" in
+        exited)
+          test "$(systemctl --user show "$unit" -p Result --value)" = success
+          test -f "$out/qualified"
+          exit 0 ;;
+        running|start|start-pre|start-post)
+          echo "Qualification in progress. $(date -u)"
+          sleep 60 ;;
+        *) echo "Qualification stopped in state $state" >&2; exit 1 ;;
+      esac
+    done
+    if [[ $1 == finish ]]; then echo 'Qualification timed out' >&2; exit 1; fi
+    ;;
+  stop) systemctl --user stop "$unit" ;;
+  *) exit 64 ;;
+esac

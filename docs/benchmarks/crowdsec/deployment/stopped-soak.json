@@ -1,0 +1,68 @@
+{
+    "result": "stopped",
+    "qualified": false,
+    "reason": "Local deployment validation accepted. The service was inactive at closeout. No final traffic report or 24-hour result was recorded.",
+    "release": "1.0.0-rc.1",
+    "sha256": "5589b3db0a951b4f908ac39b022da16cede82c6ee8ded1e59a6b9aced67438f9",
+    "source_sha256": "c62b4e0ade0be332c89053762328be71a9283a502c25c916a36faef021bb288b",
+    "trailing_zero_bytes_excluded": 590,
+    "cold_ms": 5317.34,
+    "observations": 1048,
+    "ready_observations": 1048,
+    "active_range": [
+        99999,
+        100000
+    ],
+    "max_rejections_total": 0,
+    "observed_reload_ms": [
+        4834.37,
+        4874.65,
+        5031.72
+    ],
+    "sync_failure_counter_changes": [
+        {
+            "elapsed_s": 1801.25719,
+            "total": 3
+        },
+        {
+            "elapsed_s": 5404.37576,
+            "total": 6
+        },
+        {
+            "elapsed_s": 9004.20665,
+            "total": 9
+        }
+    ],
+    "last": {
+        "elapsed_s": 11256.82581,
+        "stats": {
+            "pss_kib": 184767,
+            "private_kib": 130616,
+            "cpu_ticks": 5800,
+            "api_pss_kib": 91504
+        },
+        "health": {
+            "shadow": false,
+            "version": "0000000004/0000001997",
+            "enabled": true,
+            "limit": 100000,
+            "last_success_seconds": 1798633038,
+            "sync_seconds": 0.002000093460083,
+            "failures_total": 9,
+            "rejections_total": 0,
+            "shadow_blocks_total": 0,
+            "shadow_errors_total": 0,
+            "decision_bytes": 201326592,
+            "free_bytes": 148942848,
+            "control_bytes": 1048576,
+            "control_free_bytes": 1032192,
+            "ready": true,
+            "active": 100000,
+            "stale": false,
+            "error": "",
+            "release": "1.0.0-rc.1"
+        },
+        "last_propagation_ms": 1022.02,
+        "last_reload_ms": 5031.72
+    }
+}

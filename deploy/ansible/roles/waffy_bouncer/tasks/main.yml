@@ -1,0 +1,35 @@
+---
+- name: Confirm release operation
+  ansible.builtin.assert:
+    that:
+      - waffy_action in ['plan', 'enroll', 'apply', 'verify', 'recover', 'rollback']
+      - waffy_action not in ['plan', 'enroll', 'apply'] or (waffy_release | default('') is match('^[0-9][a-zA-Z0-9._-]{0,95}$') and waffy_artifact is defined)
+      - waffy_canary_seconds | int >= 0 and waffy_observe_seconds | int >= 0
+      - not ansible_check_mode
+    fail_msg: Use the plan action on an enrolled host for a validated dry run.
+
+- name: Provision the offline origin
+  ansible.builtin.include_tasks: enroll.yml
+  when: waffy_action == 'enroll'
+
+- name: Install release files without executing them
+  ansible.builtin.include_tasks: stage.yml
+  when: waffy_action in ['apply', 'plan']
+
+- name: Execute the serialized host operation
+  ansible.builtin.command:
+    argv: >-
+      {{ [waffy_tool, 'managed', waffy_action, waffy_settings, '--observe',
+          ((waffy_canary_seconds if inventory_hostname == ansible_play_hosts_all[0]
+            else waffy_observe_seconds) | string)]
+          + (['--artifact', waffy_admin + '/incoming/' + waffy_release + '.tgz',
+              '--release', waffy_release] if waffy_action in ['apply', 'plan'] else []) }}
+  register: waffy_deployment
+  changed_when: >-
+    '"event":"active"' in waffy_deployment.stdout or '"event":"restored"' in waffy_deployment.stdout
+  when: waffy_action != 'enroll'
+
+- name: Report verified operations
+  ansible.builtin.debug:
+    var: waffy_deployment.stdout_lines
+  when: waffy_action != 'enroll'

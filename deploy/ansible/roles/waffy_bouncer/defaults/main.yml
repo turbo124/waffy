@@ -1,0 +1,28 @@
+---
+waffy_action: plan
+waffy_root: /opt/waffy-bouncer
+waffy_admin: /etc/waffy-bouncer
+waffy_tool: /usr/local/lib/waffy-bouncer/bin/waffy-bouncer
+waffy_settings: "{{ waffy_admin }}/deploy.json"
+waffy_nginx: /usr/sbin/nginx
+waffy_config: /etc/nginx/nginx.conf
+waffy_prefix: /etc/nginx
+waffy_service: nginx
+waffy_port: 19080
+waffy_manage_modules: "{{ waffy_install_dependencies }}"
+waffy_modules: "{{ waffy_root }}/runtime/modules"
+waffy_dependencies: "{{ waffy_modules }}/lua"
+waffy_credentials: "{{ waffy_admin }}/bouncer.conf"
+waffy_decision_mib: 192
+waffy_min_memory_mib: 512
+waffy_offline: false
+waffy_install_dependencies: false
+waffy_retire: []
+waffy_sites: []
+waffy_fleet_command: []
+waffy_monitor_command: []
+waffy_canary_seconds: 300
+waffy_observe_seconds: 30
+waffy_haproxy: {}
+waffy_probes: []
+waffy_service_scope: system

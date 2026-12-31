@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Extra runtime for the private three-origin deployment lab.
+set -euo pipefail
+cd "$(dirname "$0")/.runtime"
+umask 077
+file=haproxy_2.8.30-0ubuntu0.24.04.2_amd64.deb
+if [[ ! -f $file ]]; then
+    curl --fail --silent --show-error --proto '=https' --location --retry 2 \
+        "https://archive.ubuntu.com/ubuntu/pool/main/h/haproxy/$file" -o "$file.part"
+    mv "$file.part" "$file"
+fi
+echo "d433060cb3aa92cb719c93e6aba0f83185403f67923e61a583c0b2f642f1600b  $file" | sha256sum -c -
+dpkg-deb -x "$file" haproxy
+ldd haproxy/usr/sbin/haproxy | grep -q 'not found' && { echo 'Install the HAProxy runtime libraries' >&2; exit 1; }
+exit 0

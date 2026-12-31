@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Keep the upstream test fixtures unchanged, but load only the pinned test binary and modules.
+set -euo pipefail
+base=$(cd "$(dirname "$0")/../.." && pwd)
+runtime=$base/examples/crowdsec/.runtime/resolute
+fork=$(dirname "${WAFFY_CROWDSEC_LUA_LIB:?provide the fork lib directory}")
+export TEST_NGINX_BINARY="$runtime/usr/sbin/nginx"
+export LD_LIBRARY_PATH="$runtime/usr/lib/x86_64-linux-gnu"
+export LUA_PATH="$runtime/modules/lua/?.lua;$runtime/usr/share/lua/5.1/?.lua;;"
+export LUA_CPATH="$LD_LIBRARY_PATH/lua/5.1/?.so;;"
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+cp -R "$fork/t" "$temp/"
+ln -s "$fork/lib" "$temp/lib"
+ln -s "$fork/templates" "$temp/templates"
+cd "$temp"
+sed -i "s|/usr/share/nginx/modules/|$runtime/modules/|g" t/*.t
+prove t/*.t

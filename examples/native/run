@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+export WAFFY_LAB_DRIVER=native
+if [[ "${1:-}" != --managed ]]; then
+    exec ../njs/run "$@"
+fi
+umask 077
+db="${2:?Use --managed /absolute/policy.sqlite}"
+export WAFFY_LAB_DIR="${WAFFY_LAB_DIR:-$PWD/../njs/.runtime/managed}"
+details="$(../../bin/waffy-policy status "$db")"
+read -r WAFFY_LAB_POLICY WAFFY_LAB_LIMIT < <(php -r '
+    $p = json_decode(stream_get_contents(STDIN), true, flags: JSON_THROW_ON_ERROR);
+    echo $p["policy"], " ", $p["limit"], PHP_EOL;
+' <<<"$details")
+export WAFFY_LAB_POLICY WAFFY_LAB_LIMIT
+../njs/run &
+server=$!
+cleanup() {
+    kill -QUIT "$server" 2>/dev/null || true
+    if [[ -n "${watcher:-}" ]]; then
+        kill -TERM "$watcher" 2>/dev/null || true
+    fi
+    wait || true
+}
+trap cleanup EXIT
+trap 'exit 0' INT TERM
+for _ in {1..300}; do
+    [[ -S "$WAFFY_LAB_DIR/waffy.sock" ]] && break
+    kill -0 "$server" 2>/dev/null || exit 1
+    sleep 0.05
+done
+../../bin/waffy-policy watch "$db" "$WAFFY_LAB_DIR/waffy.sock" &
+watcher=$!
+wait -n "$server" "$watcher"

@@ -1,0 +1,12 @@
+{
+    "cold_guard": 503,
+    "first_block_ms": 966.65,
+    "cidr_add_ms": 994.42,
+    "remove_ms": 979.09,
+    "ipv6_range_ms": 970.06,
+    "ttl_5s_elapsed_ms": 5009.32,
+    "after_outage_ms": 696.71,
+    "other_owner_remaining": 1,
+    "workers": 2,
+    "ok": true
+}

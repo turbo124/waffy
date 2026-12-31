@@ -1,0 +1,17 @@
+{{ {
+    "root": waffy_root,
+    "nginx": waffy_nginx,
+    "modules": waffy_modules if waffy_manage_modules | bool else none,
+    "config": waffy_config,
+    "prefix": waffy_prefix,
+    "port": waffy_port | int,
+    "min_memory_mib": waffy_min_memory_mib | int,
+    "template": waffy_admin + "/http.conf.in",
+    "public_key": waffy_admin + "/release.pub",
+    "watch_files": [waffy_credentials] + waffy_sites,
+    "probes": waffy_probes,
+    "topology": waffy_topology,
+    "haproxy": waffy_haproxy,
+    "fleet": waffy_fleet_command,
+    "monitor": waffy_monitor_command
+} | to_nice_json }}

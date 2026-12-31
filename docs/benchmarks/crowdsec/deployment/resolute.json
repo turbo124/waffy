@@ -1,0 +1,74 @@
+{
+  "scope": "Private, unprivileged package compatibility checks. No system installation or production qualification.",
+  "host": "Ubuntu 24.04 amd64",
+  "target": "Ubuntu 26.04 amd64",
+  "origin": "https://nginx.org/packages/ubuntu resolute nginx",
+  "lock": {
+    "package": "1.30.9-1~resolute",
+    "deb_sha256": "4eb5d9bb3393d3ba1920a79a7784b1fe716a01542701c9fdf7053924e713a04d",
+    "source_sha256": "ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039",
+    "binary_sha256": "c72385aa18a4d69f1bd98d3a8d1678ac5cb6f62b30620b6cc4dd367d070911f7",
+    "key_sha256": "55385da31d198fa6a5012d40ae98ecb272a6c4e8fffffba94719ffd3e87de37a"
+  },
+  "clean_builds_compared": 2,
+  "modules_sha256": {
+    "ndk_http_module.so": "6d3cab7aa3e529678a0bd5c89033412df75878b375bdba87171bc3f0e67f9532",
+    "ngx_http_lua_module.so": "f2af040a07f7451696795231455f5bb3eaacd6175cae1b60de5a65a2fe931947"
+  },
+  "apt_checks": {
+    "clean_status": true,
+    "installed_status": true,
+    "wrong_checksum_rejected": true
+  },
+  "vanilla_ansible_2.20.1": [
+    {
+      "rejected_unsigned": true,
+      "config_restored": true,
+      "stock_enforcing": false,
+      "unnecessary_restart": false
+    },
+    {
+      "nginx": "1.30.9",
+      "vanilla": true,
+      "enrolled": "1.0.0-rc.1",
+      "repeat_preserved_master": true,
+      "allowed": 200,
+      "ipv4": 403,
+      "ipv6": 403
+    }
+  ],
+  "stock_ansible_2.16.3": [
+    {
+      "rejected_unsigned": true,
+      "config_restored": true,
+      "stock_enforcing": true,
+      "unnecessary_restart": false
+    },
+    {
+      "nginx": "1.30.9",
+      "vanilla": false,
+      "enrolled": "1.0.0-rc.1",
+      "repeat_preserved_master": true,
+      "allowed": 200,
+      "ipv4": 403,
+      "ipv6": 403
+    }
+  ],
+  "application": {
+    "cold_guard": 503,
+    "first_block_ms": 979.7,
+    "cidr_add_ms": 993.28,
+    "remove_ms": 977.6,
+    "ipv6_range_ms": 952.17,
+    "ttl_5s_elapsed_ms": 5004.14,
+    "after_outage_ms": 280.65,
+    "other_owner_remaining": 1,
+    "workers": 2,
+    "ok": true
+  },
+  "pending": [
+    "Clean Ubuntu 26.04 system package installation",
+    "Root service and boot recovery",
+    "Full runtime release gates"
+  ]
+}

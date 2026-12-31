@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Run on a dedicated Linux test host with the pinned lab dependencies installed.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+: "${WAFFY_CROWDSEC_LUA_LIB:?provide the absolute fork lib directory}"
+out=${1:?provide a new artifact directory}
+umask 077
+mkdir "$out"
+runner="$(dirname "$WAFFY_CROWDSEC_LUA_LIB")/bin/waffy-bouncer"
+"$runner" build "$out/bouncer.tgz" > "$out/release.txt"
+{
+    cat deploy/nginx/resolute.json
+    date -u
+    uname -srmo
+    php -v
+    go version
+    lscpu
+} > "$out/environment.txt"
+# Snapshot the exact module files before testing. Promotion rebuilds and compares this archive.
+"$runner" manifest "$out/bouncer.tgz" --release "$(cut -d' ' -f1 "$out/release.txt")" \
+    --revision "$(git -C "$(dirname "$WAFFY_CROWDSEC_LUA_LIB")" rev-parse HEAD)" \
+    --nginx-version "$(deploy/nginx/track version)" --modules examples/crowdsec/.runtime/resolute/modules \
+    > "$out/runtime.txt"
+vendor/bin/phpunit > "$out/phpunit.txt"
+vendor/bin/phpstan analyse --no-progress > "$out/phpstan.txt"
+python3 -m unittest discover -s "$(dirname "$WAFFY_CROWDSEC_LUA_LIB")/tests" > "$out/installer.txt" 2>&1
+php examples/crowdsec/enrollment.php --vanilla > "$out/vanilla.log"
+for test in check release enrollment rollout fleet fleet-scale recovery; do
+    php "examples/crowdsec/$test.php" > "$out/$test.log"
+done
+php -r '$r=json_decode(file_get_contents($argv[1]),true,flags:JSON_THROW_ON_ERROR);
+    exit($r["ok"] && $r["cold"]["ready_ms"] < 10000 && $r["replacement_ms"] < 10000 ? 0 : 1);' "$out/recovery.log"
+failed=0
+php examples/crowdsec/qualify.php > "$out/perf.jsonl" || failed=1
+php examples/crowdsec/soak.php > "$out/soak.jsonl" || failed=1
+"$runner" build "$out/after.tgz" > "$out/after.txt"
+cmp "$out/bouncer.tgz" "$out/after.tgz"
+if (( failed )); then exit 1; fi
+php -r 'foreach (array_slice($argv, 1) as $file) {
+    $rows = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    $final = json_decode(end($rows), true, flags: JSON_THROW_ON_ERROR);
+    if (($final["qualified"] ?? false) !== true) exit(1);
+}' "$out/perf.jsonl" "$out/soak.jsonl"
+sha256sum "$out/bouncer.tgz" "$out/bouncer.tgz.modules.tgz" > "$out/qualified"

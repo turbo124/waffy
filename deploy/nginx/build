@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Build only loadable modules. Extract the unmodified nginx.org server for private tests.
+set -euo pipefail
+umask 022
+base=$(cd "$(dirname "$0")" && pwd)
+test "$(dpkg --print-architecture)" = amd64 || { echo 'Resolute qualification currently requires amd64' >&2; exit 1; }
+root=$(realpath "${1:?provide an empty runtime directory}")
+test -d "$root" && test -z "$(ls -A "$root")" || { echo 'Expected an empty output directory' >&2; exit 1; }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+locked() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$base/resolute.json" "$1"; }
+download() {
+    curl -fsSL --proto '=https' --retry 2 --max-time 180 "$1" -o "$2"
+    echo "$3  $2" | sha256sum -c -
+}
+version=$(locked package)
+upstream=${version%%-*}
+pool=https://nginx.org/packages/ubuntu/pool/nginx/n/nginx
+download "$pool/nginx_${version}_amd64.deb" nginx.deb "$(locked deb_sha256)"
+download "$pool/nginx_${upstream}.orig.tar.gz" nginx.tar.gz "$(locked source_sha256)"
+dpkg-deb -x nginx.deb "$root"
+echo "$(locked binary_sha256)  $root/usr/sbin/nginx" | sha256sum -c -
+tar xzf nginx.tar.gz
+# Take the matched Lua, NDK and resty components from one OpenResty release.
+download https://openresty.org/download/openresty-1.31.9.1.tar.gz openresty.tgz 71d49935bdc186dafc1f4b0a8ba44dba1bf4abc8ca52d4621f2039ec8fdcc95f
+tar xzf openresty.tgz
+# Nginx embeds the configure string. Keep it independent of the build and checkout paths.
+ln -s "$root/usr" usr
+bundle=../openresty-1.31.9.1/bundle
+# Unpack Resolute libraries locally. Production uses Ubuntu's maintained system libraries.
+while read -r path sha; do
+    download "https://archive.ubuntu.com/ubuntu/$path" "${path##*/}" "$sha"
+    dpkg-deb -x "${path##*/}" "$root"
+done <<'DEBS'
+pool/main/o/openssl/libssl-dev_3.5.5-1ubuntu3_amd64.deb b2d8c9534c882635737371984a4beec5275c8431d9022c7b6ecbe6d0a4af73b2
+pool/main/o/openssl/libssl3t64_3.5.5-1ubuntu3_amd64.deb fe78b8124fb6c8c0d7efc8f2bd8d5e0d3f217351f520a3b4652ee0afe24143c2
+pool/universe/l/luajit/libluajit-5.1-2_2.1.0+openresty20251030-1_amd64.deb ff202bebd520b2cca0d1f507d10dc7ed7cdb771b2c6f92de59f7a36ab630433f
+pool/universe/l/luajit/libluajit-5.1-dev_2.1.0+openresty20251030-1_amd64.deb 0a45eb078c5e2235bfadf5cac5c9f753b0d694ffdad8e4a4d147cd2256767b08
+pool/universe/l/lua-cjson/lua-cjson_2.1.0+dfsg-4_amd64.deb 56c1eb26fdd97412a0f1f977014742bc6f9581808dbf1c02e2c74fc3f7aa672d
+pool/universe/l/lua-sec/lua-sec_1.3.2-3_amd64.deb cbf2039217327c2446ffd193f561cc1acdc88856b76889699ffdbf81482479cb
+pool/universe/l/luasocket/lua-socket_3.1.0-2_amd64.deb 277dbce2ac534396f6a8346ea58072ed5d4d303a0b31ae55ee76d37b70286a3d
+DEBS
+export LD_LIBRARY_PATH=$root/usr/lib/x86_64-linux-gnu
+export LUAJIT_LIB=$LD_LIBRARY_PATH LUAJIT_INC=$root/usr/include/luajit-2.1
+cd "nginx-$upstream"
+./configure --with-compat --with-threads --with-file-aio --with-http_ssl_module \
+    --with-http_v2_module --with-http_v3_module --with-http_realip_module --with-http_stub_status_module \
+    --with-cc-opt="-I../usr/include -I../usr/include/x86_64-linux-gnu -O2 -g0 -fstack-protector-strong" \
+    --with-ld-opt="-L../usr/lib/x86_64-linux-gnu -Wl,-z,relro,-z,now" \
+    --add-dynamic-module="$bundle/ngx_devel_kit-0.3.6" --add-dynamic-module="$bundle/ngx_lua-0.10.32rc8" \
+    > "$work/configure.log" || { tail -50 "$work/configure.log"; exit 1; }
+make -s -j4 modules
+modules=$root/modules
+install -d "$modules/lua"
+install -s -m 0644 objs/{ndk_http_module,ngx_http_lua_module}.so "$modules/"
+cp -R "$bundle"/lua-resty-{core-*,lrucache-*}/lib/. "$modules/lua/"
+cp "$bundle/../COPYRIGHT" "$modules/COPYRIGHT"
+cp "$base/resolute.json" "$modules/resolute.json"
+"$root/usr/sbin/nginx" -v

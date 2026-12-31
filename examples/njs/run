@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+cd "$(dirname "$0")"
+runtime="$PWD/.runtime"
+binary="${NGINX_BIN:-$runtime/usr/sbin/nginx}"
+module="${NJS_MODULE:-$runtime/usr/lib/nginx/modules/ngx_http_js_module.so}"
+driver="${WAFFY_LAB_DRIVER:-njs}"
+template=nginx.conf
+default_dir="$runtime/run"
+native=""
+if [[ "$driver" == native ]]; then
+    native="${WAFFY_NATIVE_MODULE:-$PWD/../../native/.build/ngx_http_waffy_module.so}"
+    template=../native/nginx.conf
+    default_dir="$runtime/native"
+    if [[ ! -f "$native" ]]; then
+        echo 'Run native/build or set WAFFY_NATIVE_MODULE.' >&2
+        exit 1
+    fi
+elif [[ "$driver" != njs ]]; then
+    echo 'Use njs or native.' >&2
+    exit 1
+fi
+if [[ ! -x "$binary" || ( ( "$driver" == njs || "${2:-}" == --compare ) && ! -f "$module" ) ]]; then
+    echo "Run examples/njs/fetch-nginx or set NGINX_BIN and NJS_MODULE. See docs/njs.md." >&2
+    exit 1
+fi
+dir="${WAFFY_LAB_DIR:-$default_dir}"
+port="${WAFFY_LAB_PORT:-18080}"
+if [[ ! "$port" =~ ^[1-9][0-9]{3,4}$ ]] || ((port > 65535)); then
+    echo 'Provide a port between 1000 and 65535' >&2
+    exit 1
+fi
+mkdir -p "$dir"
+dir="$(realpath "$dir")"
+if [[ ! -O "$dir" || "$(stat -c %a "$dir")" != 700 || ! "$dir$module$native" =~ ^[a-zA-Z0-9_./-]+$ ]]; then
+    echo 'Use a private (0700) lab directory and simple paths without spaces.' >&2
+    exit 1
+fi
+if [[ -e "$dir/nginx.conf" && ! -e "$dir/run.lock" ]]; then
+    echo "Refusing to overwrite an existing Nginx configuration." >&2
+    exit 1
+fi
+exec 9>"$dir/run.lock"
+flock -n 9 || { echo "Lab already running" >&2; exit 1; }
+limit="${WAFFY_LAB_LIMIT:-4096}"
+if [[ ! "$limit" =~ ^[1-9][0-9]{0,6}$ ]] || ((limit > 1000000)); then
+    echo "Use a limit between 1 and 1000000." >&2
+    exit 1
+fi
+memory=$((2 + (limit * 512 + 1048575) / 1048576))
+zone=$((1 + (limit * 112 + 1048575) / 1048576))
+if [[ "$driver" == native ]]; then
+    mkdir -p "$dir/public"
+    printf 'allowed\n' > "$dir/public/allowed"
+fi
+if [[ "$driver" == njs || "${2:-}" == --compare ]]; then
+    cp ../../nginx/{waffy,table}.js "$dir/"
+fi
+sed -e "s|@LIMIT@|$limit|" -e "s|@MEMORY@|$memory|" -e "s|@MODULE@|$module|" -e "s|@SOCKET@|$dir/waffy.sock|" -e "s|@PORT@|$port|g" \
+    -e "s|@NATIVE@|$native|" -e "s|@ZONE@|$zone|" "$template" > "$dir/nginx.conf"
+if [[ "$driver" == native && -n "${WAFFY_LAB_POLICY:-}" ]]; then
+    [[ "$WAFFY_LAB_POLICY" =~ ^[0-9a-f]{32}$ ]] || { echo 'Invalid policy ID.' >&2; exit 1; }
+    ../../bin/waffy-policy prepare-socket "$dir/waffy.sock"
+    sed -i "s/#MANAGED //;s/@POLICY@/$WAFFY_LAB_POLICY/" "$dir/nginx.conf"
+fi
+if [[ "${1:-}" == --benchmark ]]; then
+    sed -i 's/#BENCH //' "$dir/nginx.conf"
+    if [[ "${2:-}" == --compare && "$driver" == native ]]; then
+        sed -e "s|@LIMIT@|$limit|" -e "s|@MEMORY@|$memory|g" -e "s|@NJS_SOCKET@|$dir/njs.sock|" \
+            ../native/comparison.conf > "$dir/comparison.conf"
+        sed -i 's/#COMPARE //' "$dir/nginx.conf"
+    fi
+    if [[ "${WAFFY_BENCH_VOLATILE:-0}" == 1 ]]; then
+        sed -i -E 's/ state=v2-[a-z-]+\.json;/;/' "$dir/nginx.conf"
+    fi
+fi
+args=(-p "$dir/" -c "$dir/nginx.conf" -e stderr)
+if [[ "${WAFFY_LAB_SINGLE:-0}" == 1 ]]; then
+    args+=(-g 'master_process off;')
+fi
+"$binary" "${args[@]}" -t
+echo "Testing http://127.0.0.1:$port/ with socket $dir/waffy.sock"
+exec "$binary" "${args[@]}"

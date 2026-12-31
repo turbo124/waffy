@@ -1,0 +1,3 @@
+{"entries":4096,"workers":2,"php":"8.4.28","accept_ms":39.14,"initial_sync_ms":23.27,"renew_and_sync_ms":12.38,"cold_to_first_403_ms":277.99,"gated_503_probes":11,"revision":4,"database_bytes":229376,"php_peak_bytes":6291456}
+{"entries":100000,"workers":2,"php":"8.4.28","accept_ms":592.33,"initial_sync_ms":372.84,"renew_and_sync_ms":13.21,"cold_to_first_403_ms":609.6,"gated_503_probes":43,"revision":4,"database_bytes":4956160,"php_peak_bytes":30416896}
+{"entries":1000000,"workers":2,"php":"8.4.28","accept_ms":6423.97,"initial_sync_ms":3330.48,"renew_and_sync_ms":12.3,"cold_to_first_403_ms":3975.16,"gated_503_probes":363,"revision":4,"database_bytes":49221632,"php_peak_bytes":236986368}

@@ -1,0 +1,11 @@
+{
+    "size": 1000000,
+    "workers": 2,
+    "seconds": 2,
+    "runs": 3,
+    "clients": 32,
+    "poll_s": 1,
+    "seed_ms": 235632.22,
+    "ok": false,
+    "failure": "No complete initial stream within 480 seconds."
+}

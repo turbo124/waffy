@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Ubuntu 26.04 amd64. Unpack into the laboratory only.
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+mkdir -p .runtime
+cd .runtime
+download() {
+    local name="$1" url="$2" sha="$3"
+    if [[ ! -f "$name" ]]; then
+        curl --fail --silent --show-error --proto '=https' --location --retry 2 "$url" -o "$name.part"
+        mv "$name.part" "$name"
+    fi
+    echo "$sha  $name" | sha256sum -c -
+}
+download engine.tgz https://github.com/crowdsecurity/crowdsec/releases/download/v1.8.3/crowdsec-release.tgz 276c7f6eebdc228f2ec5843daabfd0af6183dd7c4603a3033998c17fbb480aa3
+download bouncer.tgz https://github.com/crowdsecurity/cs-nginx-bouncer/releases/download/v1.2.6/crowdsec-nginx-bouncer.tgz 17ea1e5a4805dd292263dd62a07409a9dfcbd4e9a4b62beca2c15abcda7227ae
+tar xzf engine.tgz
+tar xzf bouncer.tgz
+# Keep previous lab evidence and the distro-based runtime separate.
+build=$(mktemp -d "$PWD/resolute.XXXXXXXX")
+trap 'rm -rf "$build"' EXIT
+../../../deploy/nginx/build "$build"
+# Only include dependencies from the verified archive, even in a reused workspace.
+tar xzf bouncer.tgz --strip-components=3 -C "$build/modules/lua" crowdsec-nginx-bouncer-v1.2.6/lua-mod/lib
+chmod -R u=rwX,go=rX "$build/modules"
+if [[ -e resolute ]]; then mv resolute "$build.old"; fi
+mv "$build" resolute
+if [[ -d "$build.old" ]]; then rm -rf "$build.old"; fi

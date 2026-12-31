@@ -1,0 +1,43 @@
+#!/usr/bin/env php
+<?php
+
+declare(strict_types=1);
+
+use Turbo124\Waffy\Native;
+use Turbo124\Waffy\Njs;
+
+require __DIR__ . '/../../vendor/autoload.php';
+
+$usage = <<<'HELP'
+Usage: examples/{njs,native}/waffy <command>
+  status
+  list
+  block IP_OR_CIDR [...]
+  temporary SECONDS IP_OR_CIDR [...]
+  unblock IP_OR_CIDR [...]
+  replace IP_OR_CIDR [...]
+  clear --confirm
+HELP;
+
+try {
+    $native = getenv('WAFFY_LAB_DRIVER') === 'native';
+    $dir = getenv('WAFFY_LAB_DIR') ?: __DIR__ . ($native ? '/.runtime/native' : '/.runtime/run');
+    $client = $native ? new Native($dir . '/waffy.sock') : new Njs($dir . '/waffy.sock');
+    $args = array_slice($argv, 2);
+    $command = $argv[1] ?? '';
+    $result = match (true) {
+        $command === 'status' && !$args => $client->status(),
+        $command === 'list' && !$args => $client->getDenyList(),
+        $command === 'block' && $args => $client->addMany($args),
+        $command === 'temporary' && count($args) > 1 && ctype_digit($args[0])
+            => $client->addMany(array_slice($args, 1), (int) $args[0]),
+        $command === 'unblock' && $args => $client->removeMany($args),
+        $command === 'replace' && $args => $client->replaceDenyList($args),
+        $command === 'clear' && $args === ['--confirm'] => $client->clearDenyList(),
+        default => throw new InvalidArgumentException($usage),
+    };
+    echo json_encode($result, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), PHP_EOL;
+} catch (Throwable $error) {
+    fwrite(STDERR, $error->getMessage() . PHP_EOL);
+    exit(1);
+}

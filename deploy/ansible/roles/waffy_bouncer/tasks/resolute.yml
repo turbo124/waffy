@@ -1,0 +1,129 @@
+---
+# Only called during first enrollment, with the host explicitly off traffic.
+- name: Read the reviewed nginx.org stable package lock
+  ansible.builtin.include_vars:
+    file: "{{ role_path }}/../../../nginx/resolute.json"
+    name: waffy_locked
+
+- name: Identify the origin before changing APT
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', distribution, architecture]
+
+- name: Require the qualified platform and standard nginx.org binary
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version == '26.04'
+      - ansible_facts.distribution_release == 'resolute'
+      - ansible_facts.architecture == 'x86_64'
+      - waffy_nginx == '/usr/sbin/nginx'
+      - waffy_locked.package is match('^1\.30\.\d+-\d+~resolute$')
+      - waffy_manage_modules | bool
+
+- name: Refuse to migrate another Nginx package in place
+  ansible.builtin.command:
+    argv: [dpkg-query, -W, '-f=${db:Status-Status} ${Version}', nginx]
+  register: waffy_installed
+  changed_when: false
+  failed_when: >-
+    waffy_installed.rc not in [0, 1] or
+    (waffy_installed.rc == 0 and waffy_installed.stdout != 'installed ' + waffy_locked.package)
+
+- name: Check for an existing nginx.org source
+  ansible.builtin.shell: |
+    for file in /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+      if [ -f "$file" ] && grep -Eq '^[^#]*nginx\.org/packages/' "$file"; then
+        printf '%s\n' "$file"
+      fi
+    done
+  register: waffy_sources
+  changed_when: false
+
+- name: Reject duplicate or conflicting source definitions
+  ansible.builtin.assert:
+    that:
+      - waffy_sources.stdout_lines in [[], ['/etc/apt/sources.list.d/nginx.list']]
+    fail_msg: Consolidate nginx.org sources into the official stable nginx.list before enrollment.
+
+- name: Check the existing official source file
+  ansible.builtin.stat:
+    path: /etc/apt/sources.list.d/nginx.list
+  register: waffy_source_file
+
+- name: Preserve existing sources only if they use the official stable signing key and suite
+  ansible.builtin.command:
+    argv: [awk, '!/^[[:space:]]*(#|$)/ { $1=$1; print }', /etc/apt/sources.list.d/nginx.list]
+  register: waffy_existing_source
+  changed_when: false
+  failed_when: waffy_existing_source.stdout not in [waffy_apt_source, waffy_apt_legacy_source]
+  when: waffy_source_file.stat.exists
+
+- name: Install the checksum-pinned official key as a scoped keyring
+  ansible.builtin.get_url:
+    url: https://nginx.org/keys/nginx_signing.key
+    checksum: "sha256:{{ waffy_locked.key_sha256 }}"
+    dest: /usr/share/keyrings/waffy-nginx.asc
+    mode: '0644'
+  when: waffy_existing_source.stdout | default('') != waffy_apt_legacy_source
+
+- name: Verify any existing nginx.org keyring before reusing it
+  ansible.builtin.stat:
+    path: /usr/share/keyrings/nginx-archive-keyring.gpg
+    checksum_algorithm: sha256
+  register: waffy_existing_key
+  failed_when: >-
+    not waffy_existing_key.stat.exists or
+    (waffy_existing_key.stat.checksum | default('')) != '7d3d5a7adf37e17d6882e2f6f55324b9a8f978ef3c99c50fe801af67c9847c91'
+  when: waffy_existing_source.stdout | default('') == waffy_apt_legacy_source
+
+- name: Configure the nginx.org stable source on new hosts
+  ansible.builtin.copy:
+    dest: /etc/apt/sources.list.d/nginx.list
+    content: "{{ waffy_apt_source }}\n"
+    mode: '0644'
+  when: not waffy_source_file.stat.exists
+
+- name: Keep Nginx and its dynamic modules on the same reviewed release
+  ansible.builtin.copy:
+    dest: /etc/apt/preferences.d/00-waffy-nginx
+    mode: '0644'
+    content: |
+      Package: nginx
+      Pin: version {{ waffy_locked.package }}
+      Pin-Priority: 1000
+
+      Package: nginx
+      Pin: version *
+      Pin-Priority: -1
+
+- name: Refresh signed indexes and fail on an unavailable repository
+  ansible.builtin.command:
+    argv: [apt-get, -o, 'APT::Update::Error-Mode=any', update]
+  changed_when: false
+
+- name: Verify the APT candidate, repository and package hash before installation
+  ansible.builtin.script:
+    cmd: "check-nginx.py {{ waffy_locked.package | quote }} {{ waffy_locked.deb_sha256 | quote }}"
+    executable: /usr/bin/python3
+  changed_when: false
+
+- name: Install the locked server and Ubuntu LuaJIT runtime without replacing other packages
+  ansible.builtin.apt:
+    name:
+      - "nginx={{ waffy_locked.package }}"
+      - libluajit-5.1-2
+      - lua-cjson
+      - lua-socket
+      - lua-sec
+      - python3-cryptography
+      - curl
+    state: present
+    fail_on_autoremove: true
+    policy_rc_d: 101
+
+- name: Require the exact binary extracted from the signed nginx.org package
+  ansible.builtin.stat:
+    path: "{{ waffy_nginx }}"
+    checksum_algorithm: sha256
+  register: waffy_binary
+  failed_when: (waffy_binary.stat.checksum | default('')) != waffy_locked.binary_sha256

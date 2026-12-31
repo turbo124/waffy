@@ -1,11 +1,24 @@
 # Waffy
 
-Manage IP blocks in an Nginx include file, a Cloudflare WAF IP list, or both.
+Manage IP blocks in Nginx, a Cloudflare WAF IP list, or both.
 Waffy works in standalone PHP 8.2+ and integrates with Laravel 13 through package discovery.
 
 ```sh
 composer require turbo124/waffy
 ```
+
+## Managed fleet
+
+For multiple CrowdSec-backed Nginx origins and an optional Cloudflare IP list,
+use the [fleet controller and release guide](docs/fleet.md). The opt-in
+controller records desired policy in SQLite, renews leases, verifies each
+destination and retries independently. The modified Lua bouncer supports
+up to 100,000 active IPs or CIDRs per dedicated stream. This path is a
+release candidate with [local qualification results](docs/fleet-results.md).
+See [signed bouncer deployments](docs/bouncer-deployment.md) for the Ansible
+role, release workflow, HAProxy drain checks and automatic rollback.
+The managed Ubuntu 26.04 amd64 profile tracks [nginx.org stable 1.30.x](docs/bouncer-deployment.md#ubuntu-2604-and-nginxorg-stable)
+and pairs each approved package with signed Lua and NDK modules.
 
 ## Laravel
 
@@ -28,13 +41,58 @@ Mutations return true on success and throw on failure. IPs and CIDRs are normali
 so `192.0.2.33/24` blocks the entire `192.0.2.0/24` network. Removal matches an exact
 entry. Removing one host leaves any covering network in place.
 **`clearDenyList()` empties every selected list**, including entries added outside Waffy.
+The experimental CrowdSec driver only expires bans tagged with Waffy's origin and scenario.
 
 With `both`, Cloudflare runs first. A Cloudflare failure stops the local update.
 If the Nginx step fails, the Cloudflare change remains. Serialize updates in a
 queue, inspect both lists after failures, and retry the desired change if needed.
 Selecting both applies future operations only. Existing entries are never copied automatically.
+CrowdSec decisions expire independently. Cloudflare list entries persist until removed.
 
 ## Nginx
+
+Select one local driver with `WAFFY_NGINX_DRIVER`.
+
+| Driver | How Nginx applies changes |
+| --- | --- |
+| `file` (default) | Write an include file and reload Nginx after validation. |
+| [`njs`](docs/njs.md) | Update shared JavaScript dictionaries through a Unix socket. See the [njs measurements](docs/njs-scale-results.md). |
+| [`native`](docs/native.md) | Load a compatible HTTP module and update shared memory through a Unix socket. See the [four-way comparison](docs/native-results.md). |
+| [`crowdsec`](docs/crowdsec.md) | Submit expiring bans to a local CrowdSec API. The [modified Lua bouncer](docs/crowdsec-capped-results.md) supports up to 100,000 active hosts or networks. See the [upstream baseline](docs/crowdsec-results.md) for comparison. |
+| [`managed`](docs/native-recovery.md) | Record policy changes in local SQLite and run a supervised publisher for automatic native recovery. |
+
+The socket drivers are experimental and default to 4,096 entries in the lab.
+They support IPv4 and IPv6 hosts, CIDRs, temporary blocks and bulk replacements
+without reloading Nginx. The direct native driver starts empty after a full restart. The managed
+driver restores the policy from SQLite and returns 503 on protected routes
+until the first complete snapshot is active.
+
+### Try the native module
+
+The [native lab](docs/native.md) builds only the module and runs a private Nginx instance.
+On the supported Ubuntu 24.04 amd64 setup, after installing development dependencies, run
+
+```sh
+examples/njs/fetch-nginx
+native/build
+vendor/bin/phpunit examples/native
+examples/native/run
+```
+
+Use `examples/native/waffy status` from another terminal. For Laravel set
+`WAFFY_NGINX_DRIVER=native` and `WAFFY_NATIVE_SOCKET` to the absolute Unix socket path.
+The lab uses `examples/njs/.runtime/native/waffy.sock`.
+
+### Durable native policy
+
+For a single native Nginx host, set `WAFFY_NGINX_DRIVER=managed`,
+`WAFFY_POLICY_PATH` and `WAFFY_NATIVE_SOCKET`. Enable PDO SQLite, initialize the
+policy once, set the matching `waffy_policy` ID in Nginx and supervise
+`waffy-policy watch`. The [recovery guide](docs/native-recovery.md) covers
+idempotent PHP and Laravel writes, the local demo, backups and restart drills.
+Only the native Nginx target participates in this recovery process.
+
+### File setup
 
 Use a dedicated local directory and a regular file containing only Waffy entries.
 Create the empty file before including it in Nginx. The default path is
@@ -134,5 +192,7 @@ The standalone `Nginx` helpers default to sudo for compatibility.
 
 ## Development
 
+The [IP filtering roadmap](docs/ip-filtering-roadmap.md) sets the next milestones for performance, recovery and release. The [enterprise implementation plan](docs/enterprise-implementation-plan.md) covers deployment options.
+
 Run `composer install`, `vendor/bin/phpunit` and `vendor/bin/phpstan analyse`.
-Tests use temporary files, a fake Nginx executable and mocked Cloudflare responses.
+The default suite uses temporary files, local SQLite when available, a fake Nginx executable and mocked Cloudflare responses.

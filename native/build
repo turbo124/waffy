@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Build only the dynamic module for the pinned examples/njs runtime.
+set -euo pipefail
+cd "$(dirname "$0")"
+addon="$PWD"
+mkdir -p .build
+cd .build
+fetch() {
+    local url="$1" file="$2" sha="$3"
+    if [[ ! -f "$file" ]]; then
+        curl --fail --silent --show-error --proto '=https' --retry 2 -L "$url" -o "$file.part"
+        mv "$file.part" "$file"
+    fi
+    echo "$sha  $file" | sha256sum --check -
+}
+
+version=1.30.9
+fetch "https://nginx.org/download/nginx-$version.tar.gz" "nginx-$version.tar.gz" \
+    ac9d2bdee6da1f98e12eedf25775048dab2ca2253a4979f54f0402eaaf414039
+if [[ ! -f /usr/include/json-c/json.h ]]; then
+    if [[ $(uname -m) != x86_64 ]] || ! (source /etc/os-release; [[ $ID == ubuntu && $VERSION_ID == 24.04 ]]); then
+        echo 'Install the json-c development headers first.' >&2
+        exit 1
+    fi
+    fetch https://archive.ubuntu.com/ubuntu/pool/main/j/json-c/libjson-c-dev_0.17-1build1_amd64.deb \
+        json.deb 868dfc743f14612d676b801314eb0c296627ab6cb5e7c3271308f6b97a7b6507
+    dpkg-deb -x json.deb json
+    export WAFFY_JSON_INCLUDE="$PWD/json/usr/include" WAFFY_JSON_LIB=-l:libjson-c.so.5
+fi
+
+tar xzf "nginx-$version.tar.gz"
+cd "nginx-$version"
+./configure --with-compat --with-cc-opt='-O2 -fstack-protector-strong' \
+    --with-ld-opt='-Wl,-z,relro,-z,now' --add-dynamic-module="$addon" > ../configure.log
+make -j2 modules
+cp objs/ngx_http_waffy_module.so ../module.tmp
+mv ../module.tmp ../ngx_http_waffy_module.so

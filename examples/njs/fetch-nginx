@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Extract an ABI-matched test pair without installing or enabling any system service.
+set -euo pipefail
+cd "$(dirname "$0")"
+if [[ "$(uname -m)" != x86_64 || ! -f /etc/os-release ]] || ! (source /etc/os-release; [[ "$ID" == ubuntu && "$VERSION_ID" == 24.04 ]]); then
+    echo 'This helper targets Ubuntu 24.04 amd64. See docs/njs.md for manual setup.' >&2
+    exit 1
+fi
+mkdir -p .runtime
+cd .runtime
+fetch_package() {
+    local package="$1" sha="$2"
+    curl --silent --fail --show-error --location --proto '=https' --retry 2 -o package.deb \
+        "https://nginx.org/packages/ubuntu/pool/nginx/n/$package"
+    echo "$sha  package.deb" | sha256sum --check -
+    dpkg-deb -x package.deb .
+    rm package.deb
+}
+fetch_package nginx/nginx_1.30.9-1~noble_amd64.deb bb2ec24df989d0023df0120c94749ffc9369a29e42c591015a7233050f78a7b2
+fetch_package nginx-module-njs/nginx-module-njs_1.30.9+1.0.3-1~noble_amd64.deb 9e9935a9b7607be33ef1bd7024b870cdfc9b23638316379d1d0d7e5191a808e6
